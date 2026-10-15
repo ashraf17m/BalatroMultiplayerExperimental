@@ -17,21 +17,8 @@ local function extend_state(target, fields)
 	return target
 end
 
-function INTERNAL.copy_table_shallow(source)
-	local result = {}
-	for key, value in pairs(source or {}) do
-		result[key] = value
-	end
-	return result
-end
-
-function INTERNAL.copy_sequence(source)
-	local result = {}
-	for index, value in ipairs(source or {}) do
-		result[index] = value
-	end
-	return result
-end
+INTERNAL.copy_table_shallow = MP.UTILS.copy_table_shallow
+INTERNAL.copy_sequence = MP.UTILS.copy_sequence
 
 function INTERNAL.restore_insane_int(value)
 	if MP.INSANE_INT and MP.INSANE_INT.from_string then
@@ -309,9 +296,7 @@ function MATCH_DOMAIN.prune_stale_enemies(tracked_enemy_ids, self_player_id, sta
 	return enemies
 end
 
-local function player_is_spectator(player)
-	return not not (player and (player.is_spectator or player.role == "spectator"))
-end
+local player_is_spectator = MP.is_spectator_player
 
 function MATCH_DOMAIN.sync_resume_enemies_from_lobby_players(players, self_player_id, state)
 	local tracked_enemy_ids = {}

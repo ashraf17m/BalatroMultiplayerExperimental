@@ -26,7 +26,7 @@ local WAITING_FOR_MATCH_FINISH_TEXT = { "WAITING FOR", "MATCH TO FINISH" }
 local function get_active_players()
 	local active = {}
 	for _, player in ipairs(MP.LOBBY and MP.LOBBY.players or {}) do
-		if not (player.is_spectator or player.role == "spectator") then
+		if not MP.is_spectator_player(player) then
 			table.insert(active, player)
 		end
 	end
@@ -96,7 +96,7 @@ end
 function MAIN_BUTTON_STATE.get_state()
 	local lobby_context = MP.get_lobby_state_context and MP.get_lobby_state_context() or {}
 	local is_self_spectator = not not (
-		(lobby_context.self_player and (lobby_context.self_player.is_spectator or lobby_context.self_player.role == "spectator"))
+		MP.is_spectator_player(lobby_context.self_player)
 		or (MP.SPECTATOR and MP.SPECTATOR.is_spectator_role)
 	)
 
@@ -1353,7 +1353,9 @@ function G.FUNCS.lobby_start_run(e, args)
 		challenge = G.CHALLENGES[get_challenge_int_from_id(run_deck.challenge)]
 	else
 		if G and G.GAME then
-			G.GAME["viewed_back"] = G and G.P_CENTERS and G.P_CENTERS[MP.UTILS.get_deck_key_from_name(run_deck.back)] or nil
+			local deck_key = MP.UTILS and MP.UTILS.get_deck_key_from_name and MP.UTILS.get_deck_key_from_name(run_deck.back) or run_deck.back
+			local deck_center = G.P_CENTERS and (G.P_CENTERS[deck_key] or (get_deck_from_name and get_deck_from_name(run_deck.back)))
+			G.GAME["viewed_back"] = Back and deck_center and Back(deck_center) or nil
 		end
 	end
 

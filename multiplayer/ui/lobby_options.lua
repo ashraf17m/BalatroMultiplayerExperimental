@@ -554,6 +554,20 @@ local function build_bonus_display_options(values, prefix)
 	return options
 end
 
+local function make_bonus_cycle(key, label_key, values)
+	return {
+		kind = "cycle",
+		spec_id = key,
+		control_id = key .. "_option",
+		label_key = label_key,
+		option_key = key,
+		scale = 0.85,
+		option_values = values,
+		display_options = build_bonus_display_options(values),
+		ui_args = bonuses_cycle_ui,
+	}
+end
+
 local function build_coop_blind_scaling_display_options()
 	local options = {}
 	for _, value in ipairs(coop_blind_scaling_values) do
@@ -743,6 +757,30 @@ view_model.PARTY_OPTION_TAB_SPECS = {
 	},
 }
 
+local function refresh_lobby_options_tab_in_place()
+	local active_tab = (view_model and view_model.active_lobby_options_tab) or "general"
+	if active_tab ~= "general" then return end
+	local tab_contents = G.OVERLAY_MENU and G.OVERLAY_MENU:get_UIE_by_ID("tab_contents")
+	if tab_contents and MP.UI and MP.UI.UTILS and MP.UI.UTILS.replace_config_object and MP.UI.create_lobby_options_tab then
+		MP.UI.UTILS.replace_config_object(tab_contents, UIBox({
+			definition = MP.UI.create_lobby_options_tab(),
+			config = { offset = { x = 0, y = 0 }, parent = tab_contents, type = "cm" },
+		}), { recalculate_target = tab_contents.UIBox or G.OVERLAY_MENU })
+	end
+end
+view_model.refresh_lobby_options_tab_in_place = refresh_lobby_options_tab_in_place
+
+local function sync_all_boss_modifier(layer, key, val)
+	if val then
+		if MP.add_modifier then MP.add_modifier(layer) end
+	elseif MP.remove_modifier then
+		MP.remove_modifier(layer)
+	end
+	if MP.LOBBY and MP.LOBBY.config then MP.LOBBY.config[key] = not not val end
+	view_model.send_lobby_option_update("modifier_layers", MP.modifiers_serialize and MP.modifiers_serialize() or "")
+	view_model.send_lobby_option_update(key, not not val)
+end
+
 view_model.LOBBY_OPTION_TAB_SPECS = {
 	gameplay = {
 		{ kind = "toggle", control_id = "gold_on_life_loss_toggle", label_key = "b_opts_cb_money", option_key = "gold_on_life_loss" },
@@ -790,63 +828,39 @@ view_model.LOBBY_OPTION_TAB_SPECS = {
 			end,
 		},
 		{ kind = "toggle", control_id = "normal_bosses_toggle", label_key = "b_opts_normal_bosses", option_key = "normal_bosses" },
+		{
+			kind = "toggle",
+			control_id = "all_boss_blinds_toggle",
+			label_key = "b_opts_all_boss_blinds",
+			option_key = "all_boss_blinds",
+			on_toggle = function(v)
+				sync_all_boss_modifier("all_bosses", "all_boss_blinds", v)
+				refresh_lobby_options_tab_in_place()
+			end,
+		},
+		{
+			kind = "toggle",
+			control_id = "all_boss_normal_scaling_toggle",
+			label_key = "b_opts_all_boss_normal_scaling",
+			option_key = "all_boss_normal_scaling",
+			when = function() return MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled() end,
+			on_toggle = function(v) sync_all_boss_modifier("all_boss_normal_scaling", "all_boss_normal_scaling", v) end,
+		},
+		{
+			kind = "toggle",
+			control_id = "all_boss_normal_rewards_toggle",
+			label_key = "b_opts_all_boss_normal_rewards",
+			option_key = "all_boss_normal_rewards",
+			when = function() return MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled() end,
+			on_toggle = function(v) sync_all_boss_modifier("all_boss_normal_rewards", "all_boss_normal_rewards", v) end,
+		},
 	},
 	bonuses = {
-		{
-			kind = "cycle",
-			spec_id = "bonus_hands",
-			control_id = "bonus_hands_option",
-			label_key = "k_opts_bonus_hands",
-			option_key = "bonus_hands",
-			scale = 0.85,
-			option_values = bonus_hands_values,
-			display_options = build_bonus_display_options(bonus_hands_values),
-			ui_args = bonuses_cycle_ui,
-		},
-		{
-			kind = "cycle",
-			spec_id = "bonus_discards",
-			control_id = "bonus_discards_option",
-			label_key = "k_opts_bonus_discards",
-			option_key = "bonus_discards",
-			scale = 0.85,
-			option_values = bonus_discards_values,
-			display_options = build_bonus_display_options(bonus_discards_values),
-			ui_args = bonuses_cycle_ui,
-		},
-		{
-			kind = "cycle",
-			spec_id = "bonus_consumable_slots",
-			control_id = "bonus_consumable_slots_option",
-			label_key = "k_opts_bonus_consumables",
-			option_key = "bonus_consumable_slots",
-			scale = 0.85,
-			option_values = bonus_consumable_slots_values,
-			display_options = build_bonus_display_options(bonus_consumable_slots_values),
-			ui_args = bonuses_cycle_ui,
-		},
-		{
-			kind = "cycle",
-			spec_id = "bonus_joker_slots",
-			control_id = "bonus_joker_slots_option",
-			label_key = "k_opts_bonus_joker_slots",
-			option_key = "bonus_joker_slots",
-			scale = 0.85,
-			option_values = bonus_joker_slots_values,
-			display_options = build_bonus_display_options(bonus_joker_slots_values),
-			ui_args = bonuses_cycle_ui,
-		},
-		{
-			kind = "cycle",
-			spec_id = "bonus_money",
-			control_id = "bonus_money_option",
-			label_key = "k_opts_bonus_money",
-			option_key = "bonus_money",
-			scale = 0.85,
-			option_values = bonus_money_values,
-			display_options = build_bonus_display_options(bonus_money_values),
-			ui_args = bonuses_cycle_ui,
-		},
+		make_bonus_cycle("bonus_hands", "k_opts_bonus_hands", bonus_hands_values),
+		make_bonus_cycle("bonus_discards", "k_opts_bonus_discards", bonus_discards_values),
+		make_bonus_cycle("bonus_consumable_slots", "k_opts_bonus_consumables", bonus_consumable_slots_values),
+		make_bonus_cycle("bonus_joker_slots", "k_opts_bonus_joker_slots", bonus_joker_slots_values),
+		make_bonus_cycle("bonus_money", "k_opts_bonus_money", bonus_money_values),
 	},
 	advanced = {
 		{ kind = "toggle", control_id = "preview_disabled_toggle", label_key = "b_opts_disable_preview", option_key = "preview_disabled" },
@@ -2162,6 +2176,12 @@ end
 function MP.UI.refresh_lobby_options_tab(options)
 	if not (G.OVERLAY_MENU and G.OVERLAY_MENU:get_UIE_by_ID("lobby_options_overlay")) then
 		return false
+	end
+	if options and (options.all_boss_blinds ~= nil or options.modifier_layers ~= nil) and not (MP.LOBBY and MP.LOBBY.is_host) then
+		if refresh_lobby_options_tab_in_place then
+			refresh_lobby_options_tab_in_place()
+			synced = true
+		end
 	end
 	local synced = false
 	if refresh_seed_options_in_place(options) then

@@ -165,7 +165,7 @@ end
 local function count_active_coop_players_in_list(list)
 	local count = 0
 	for _, player in pairs(list or {}) do
-		if player and player.is_disconnected ~= true and not (player.is_spectator or player.role == "spectator" or player.spectator == true) then
+		if player and player.is_disconnected ~= true and not MP.is_spectator_player(player) then
 			count = count + 1
 		end
 	end
@@ -181,7 +181,7 @@ local function get_coop_player_count()
 	if count == 0 and MP.GAME and MP.GAME.enemies then
 		local enemies_count = 0
 		for _, enemy in pairs(MP.GAME.enemies) do
-			if enemy and enemy.disconnected ~= true and enemy.is_disconnected ~= true and not (enemy.spectator or enemy.is_spectator) then
+			if enemy and enemy.disconnected ~= true and enemy.is_disconnected ~= true and not MP.is_spectator_player(enemy) then
 				enemies_count = enemies_count + 1
 			end
 		end

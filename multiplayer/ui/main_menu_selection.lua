@@ -1494,20 +1494,7 @@ local function get_lobby_access_mode_values()
 	return selection.LOBBY_ACCESS_MODE_VALUES or { "public", "ask_first", "private" }
 end
 
-local function get_lobby_access_mode_index()
-	if selection.get_lobby_access_mode_index then
-		return selection.get_lobby_access_mode_index()
-	end
-
-	local values = get_lobby_access_mode_values()
-	local current_mode = lobby_domain.get_creation_access_mode and lobby_domain.get_creation_access_mode() or "private"
-	for index, value in ipairs(values) do
-		if value == current_mode then
-			return index
-		end
-	end
-	return #values
-end
+local get_lobby_access_mode_index = selection.get_lobby_access_mode_index
 
 local function refresh_lobby_access_mode_cycle_style(index)
 	local overlay = G.OVERLAY_MENU

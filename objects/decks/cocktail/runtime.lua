@@ -471,7 +471,9 @@ end
 
 runtime.sticker_x_pos = sticker_x_pos
 runtime.get_selector_areas = get_cocktail_selector_areas
-runtime.set_viewed_back = function(center) G.GAME.viewed_back = center end
+runtime.set_viewed_back = function(center)
+	G.GAME.viewed_back = (Back and center and not center.effect) and Back(center) or center
+end
 runtime.set_show_active_decks = function(show_active_decks) MP.show_cocktail_decks = show_active_decks end
 runtime.set_select_area = function(index, area) get_cocktail_selector_areas()[index] = area end
 runtime.set_selector_card_state = function(card, deck_key, highlighted, forced)

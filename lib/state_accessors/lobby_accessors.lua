@@ -28,6 +28,23 @@ function MP.get_lobby_player_by_id(player_id)
 	end)
 end
 
+function MP.is_spectator_player(player)
+	return not not (player and (player.is_spectator or player.role == "spectator" or player.spectator == true))
+end
+
+function MP.has_lobby_spectators()
+	local players = MP.LOBBY and MP.LOBBY.players
+	if not players then
+		return false
+	end
+	for _, player in ipairs(players) do
+		if MP.is_spectator_player(player) then
+			return true
+		end
+	end
+	return false
+end
+
 function MP.get_lobby_state_context()
 	local lobby = MP.LOBBY or {}
 	local client = lobby.client or {}

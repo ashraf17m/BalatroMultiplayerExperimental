@@ -1,5 +1,42 @@
 MP.UTILS = {}
 
+function MP.UTILS.is_finite_number(value)
+	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+MP.UTILS.is_safe_number = MP.UTILS.is_finite_number
+
+function MP.UTILS.normalize_score_text(value)
+	if type(value) == "string" then
+		return string.gsub(value, ",", "")
+	end
+
+	local to_big_fn = to_big or function(v) return v end
+	local score_text = tostring(to_big_fn(value or 0))
+	if string.match(score_text, "[eE]") == nil and string.match(score_text, "[.]") then
+		score_text = string.sub(string.gsub(score_text, "%.", ","), 1, -3)
+	end
+	return string.gsub(score_text, ",", "")
+end
+
+function MP.UTILS.copy_table_shallow(source)
+	local result = {}
+	for key, value in pairs(source or {}) do
+		result[key] = value
+	end
+	return result
+end
+MP.UTILS.copy_shallow = MP.UTILS.copy_table_shallow
+MP.UTILS.copy_map = MP.UTILS.copy_table_shallow
+
+function MP.UTILS.copy_sequence(source)
+	local result = {}
+	for index, value in ipairs(source or {}) do
+		result[index] = value
+	end
+	return result
+end
+MP.UTILS.copy_array = MP.UTILS.copy_sequence
+
 local RUNTIME_TRACE_LOG_FILE = "mp_runtime_trace.log"
 local MAX_RUNTIME_TRACE_LOG_BYTES = 2 * 1024 * 1024
 

@@ -68,3 +68,23 @@ function MP.UTILS.get_highest_level_poker_hand(is_hand_visible)
 
 	return hand_type, max_level
 end
+
+function MP.is_all_boss_blinds_enabled()
+	return (MP.has_modifier and MP.has_modifier("all_bosses"))
+		or not not (MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.all_boss_blinds)
+		or not not (G and G.GAME and G.GAME.modifiers and G.GAME.modifiers.all_boss_blinds)
+end
+
+function MP.is_all_boss_normal_scaling_enabled()
+	return MP.is_all_boss_blinds_enabled()
+		and ((MP.has_modifier and MP.has_modifier("all_boss_normal_scaling"))
+			or not not (MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.all_boss_normal_scaling)
+			or not not (G and G.GAME and G.GAME.modifiers and G.GAME.modifiers.all_boss_normal_scaling))
+end
+
+function MP.is_all_boss_normal_rewards_enabled()
+	return MP.is_all_boss_blinds_enabled()
+		and ((MP.has_modifier and MP.has_modifier("all_boss_normal_rewards"))
+			or not not (MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.all_boss_normal_rewards)
+			or not not (G and G.GAME and G.GAME.modifiers and G.GAME.modifiers.all_boss_normal_rewards))
+end

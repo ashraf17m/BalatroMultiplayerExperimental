@@ -6,7 +6,7 @@
 
 MP.INSANE_INT = {}
 
-local function is_finite_number(value)
+local is_finite_number = (MP.UTILS and MP.UTILS.is_finite_number) or function(value)
 	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
 end
 

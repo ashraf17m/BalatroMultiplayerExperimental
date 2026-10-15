@@ -19,6 +19,9 @@ MP.LOBBY_OPTION_BOOLEAN_KEYS = {
 	team_money_sync = true,
 	the_order = true,
 	timer = true,
+	all_boss_blinds = true,
+	all_boss_normal_scaling = true,
+	all_boss_normal_rewards = true,
 }
 
 MP.LOBBY_OPTION_NUMERIC_KEYS = {
@@ -108,6 +111,9 @@ local BASE_DEFAULT_LOBBY_OPTION_VALUES = {
 	timer_forgiveness = 0,
 	timer_increment_seconds = 60,
 	timer_ownership = "anyone",
+	all_boss_blinds = false,
+	all_boss_normal_scaling = false,
+	all_boss_normal_rewards = false,
 }
 
 local GROUP_LOBBY_OPTION_DEFAULT_VALUES = {

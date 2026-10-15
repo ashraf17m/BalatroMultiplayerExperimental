@@ -5,8 +5,7 @@ local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
 local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or {}
 
 local function get_team_local_score_text()
-	local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or nil
-	return teams_domain and teams_domain.get_local_score_text and teams_domain.get_local_score_text() or nil
+	return teams_domain.get_local_score_text and teams_domain.get_local_score_text() or nil
 end
 
 local function uses_cooperative_shared_score()

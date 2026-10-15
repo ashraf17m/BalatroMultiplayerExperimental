@@ -1,13 +1,7 @@
 MP.SANDBOX = {}
 local apply_sandbox_bans
 
-local function copy_shallow(source)
-	local copy = {}
-	for key, value in pairs(source or {}) do
-		copy[key] = value
-	end
-	return copy
-end
+local copy_shallow = MP.UTILS.copy_shallow
 
 local EXTRA_CREDIT_SANDBOX_JOKERS = {
 	"j_mp_alloy_sandbox",

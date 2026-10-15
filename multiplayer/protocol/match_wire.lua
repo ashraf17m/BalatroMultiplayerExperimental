@@ -16,12 +16,10 @@ local function build_team_payload(action_name, extra_fields)
 end
 
 local function normalize_big_number(value)
-	local normalized = tostring(to_big(value))
-	if string.match(normalized, "[eE]") == nil and string.match(normalized, "[.]") then
-		normalized = string.sub(string.gsub(normalized, "%.", ","), 1, -3)
+	if MP.UTILS and MP.UTILS.normalize_score_text then
+		return MP.UTILS.normalize_score_text(value)
 	end
-
-	return string.gsub(normalized, ",", "")
+	return tostring(value or 0)
 end
 
 function MP.MATCH_WIRE.build_start_game_payload()

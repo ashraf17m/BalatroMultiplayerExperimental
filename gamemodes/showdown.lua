@@ -5,6 +5,10 @@ MP.Gamemode(MP.UTILS.with_empty_content_lists({
 	selection_order = 2,
 	get_blinds_by_ante = function(self, ante)
 		if ante >= MP.LOBBY.config.showdown_starting_antes then
+			if MP.LOBBY.config.normal_bosses then
+				G.GAME.round_resets.pvp_blind_choices.Boss = true
+				return "bl_mp_nemesis", "bl_mp_nemesis", nil
+			end
 			return "bl_mp_nemesis", "bl_mp_nemesis", "bl_mp_nemesis"
 		end
 		return nil, nil, nil

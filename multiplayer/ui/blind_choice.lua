@@ -38,55 +38,43 @@ local function sync_local_blind_target_scale(scale)
 end
 
 
-local function get_blind_choice_poker_hands()
-	local poker_hands = {}
-	if MP.should_use_the_order() then
-		return MP.sorted_hand_list()
-	end
-
-	for key in pairs((G and G.GAME and G.GAME.hands) or {}) do
-		if MP.PLATFORM.SMODS.is_poker_hand_visible(key) then
-			poker_hands[#poker_hands + 1] = key
-		end
-	end
-	return poker_hands
-end
-
 function blind_choice_state.ensure_orbital_choice_for_blind(type)
-	local ante = (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets.ante or nil)
-	local choices = nil
-	if G and G.GAME and ante ~= nil then
-		G.GAME.orbital_choices = G.GAME.orbital_choices or {}
-		G.GAME.orbital_choices[ante] = G.GAME.orbital_choices[ante] or {}
-		choices = G.GAME.orbital_choices[ante]
-	end
-	if not choices then
-		return
-	end
-
-	if not choices[type] then
-		choices[type] = pseudorandom_element(get_blind_choice_poker_hands(), pseudoseed("orbital"))
+	if MP.ensure_deterministic_orbital_choices then
+		MP.ensure_deterministic_orbital_choices(G and G.GAME and G.GAME.round_resets and G.GAME.round_resets.ante)
 	end
 end
 
-local function build_blind_choice_animation(blind_choice_config, pvp_blind_key, is_pvp_blind)
-	local blind_atlas = "blind_chips"
-	local blind_pos = blind_choice_config.pos
-	if blind_choice_config and blind_choice_config.atlas then
-		blind_atlas = blind_choice_config.atlas
-	end
-	if is_pvp_blind then
-		blind_atlas = "mp_player_blind_col"
+local function build_blind_choice_animation(blind_choice_config, pvp_blind_key, is_pvp_blind, is_dual_pvp_boss)
+	local blind_atlas = (blind_choice_config and blind_choice_config.atlas) or "blind_chips"
+	local blind_pos = (blind_choice_config and blind_choice_config.pos) or { x = 0, y = 0 }
+
+	if is_pvp_blind or is_dual_pvp_boss then
 		local pvp_blind = (G and G.P_BLINDS and G.P_BLINDS[pvp_blind_key]) or nil
-		blind_pos = pvp_blind and pvp_blind.pos or blind_pos
+		local mp_atlas = BALATRO.get_animation_atlas("mp_player_blind_col") or BALATRO.get_animation_atlas("player_blind_col")
+		local animation = BALATRO.create_animated_sprite(0, 0, 1.4, 1.4, mp_atlas, pvp_blind and pvp_blind.pos or { x = 0, y = 22 })
+		animation:define_draw_steps({
+			{ shader = "dissolve", shadow_height = 0.05 },
+			{ shader = "dissolve" },
+		})
+
+		if is_dual_pvp_boss then
+			local boss_atlas = BALATRO.get_animation_atlas(blind_atlas) or BALATRO.get_animation_atlas("blind_chips")
+			local boss_anim = BALATRO.create_animated_sprite(0, 0, 1.4, 1.4, boss_atlas, blind_pos)
+			boss_anim:define_draw_steps({
+				{ shader = "dissolve", shadow_height = 0.05 },
+				{ shader = "dissolve" },
+			})
+			return animation, boss_anim
+		end
+
+		return animation
 	end
 
-	local animation = BALATRO.create_animated_sprite(0, 0, 1.4, 1.4, BALATRO.get_animation_atlas(blind_atlas), blind_pos)
+	local animation = BALATRO.create_animated_sprite(0, 0, 1.4, 1.4, BALATRO.get_animation_atlas(blind_atlas) or BALATRO.get_animation_atlas("player_blind_col"), blind_pos)
 	animation:define_draw_steps({
 		{ shader = "dissolve", shadow_height = 0.05 },
 		{ shader = "dissolve" },
 	})
-
 	return animation
 end
 
@@ -121,8 +109,16 @@ end
 
 local function build_blind_amount(blind_choice_config, type, is_pvp_blind)
 	local blind_ante = (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets["blind_ante"] or nil)
+	local mult = (blind_choice_config and blind_choice_config.mult) or 1
+	if MP.is_all_boss_normal_scaling_enabled and MP.is_all_boss_normal_scaling_enabled() then
+		if type == "Small" then
+			mult = 1.0 * (mult / 2.0)
+		elseif type == "Big" then
+			mult = 1.5 * (mult / 2.0)
+		end
+	end
 	local base_blind_amt = BALATRO.get_blind_amount(blind_ante)
-		* blind_choice_config.mult
+		* mult
 	local local_blind_target_scale = get_current_blind_target_scale()
 	sync_local_blind_target_scale(local_blind_target_scale)
 	local blind_amt = base_blind_amt * local_blind_target_scale
@@ -157,20 +153,24 @@ end
 function blind_choice_state.build_context(type, run_info)
 	local blind_key = (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets.blind_choices and G.GAME.round_resets.blind_choices[type]) or nil
 	local is_pvp_blind = blind_key == "bl_mp_nemesis"
-	local uses_pvp_ready_flow = is_pvp_blind or ((G and G.GAME and G.GAME.round_resets and G.GAME.round_resets.pvp_blind_choices and G.GAME.round_resets.pvp_blind_choices[type] or nil))
+	local has_pvp_choice = not not (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets.pvp_blind_choices and G.GAME.round_resets.pvp_blind_choices[type])
+	local is_dual_pvp_boss = not is_pvp_blind
+		and has_pvp_choice
+		and not not (G and G.P_BLINDS and G.P_BLINDS[blind_key] and (G.P_BLINDS[blind_key].boss or type == "Boss"))
+	local uses_pvp_ready_flow = is_pvp_blind or has_pvp_choice
 	local uses_duel_ready_flow = MP.is_duel_bye_blind_row and MP.is_duel_bye_blind_row(type)
-	local pvp_blind_key = is_pvp_blind and MP.UTILS.get_pvp_blind_key()
+	local pvp_blind_key = (is_pvp_blind or is_dual_pvp_boss) and MP.UTILS.get_pvp_blind_key() or nil
 	local blind_choice = {
 		config = (G and G.P_BLINDS and G.P_BLINDS[blind_key]) or nil,
 	}
 
-	blind_choice.animation = build_blind_choice_animation(blind_choice.config, pvp_blind_key, is_pvp_blind)
+	blind_choice.animation, blind_choice.boss_animation =
+		build_blind_choice_animation(blind_choice.config, pvp_blind_key, is_pvp_blind, is_dual_pvp_boss)
 
 	blind_choice_state.ensure_orbital_choice_for_blind(type)
-	if (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets["blind_ante"] or nil) == nil then
-		if G and G.GAME and G.GAME.round_resets then
-			G.GAME.round_resets["blind_ante"] = (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets.ante or nil)
-		end
+	local rr = G and G.GAME and G.GAME.round_resets
+	if rr and rr.blind_ante == nil then
+		rr.blind_ante = rr.ante
 	end
 
 	local blind_state = (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets.blind_states and G.GAME.round_resets.blind_states[type]) or nil
@@ -386,7 +386,7 @@ function INTERNAL.get_team_skip_ready_progress(row)
 	local ready_count = 0
 	local total_count = 0
 	for _, player in ipairs(MP.LOBBY.players) do
-		local is_spec = not not (player.is_spectator or player.role == "spectator" or player.spectator == true)
+		local is_spec = MP.is_spectator_player(player)
 		local is_active = not is_spec and player.is_disconnected ~= true and (use_coop_group or player.is_in_match ~= false)
 		local is_vote_member = is_active and (use_coop_group or (player.team or 1) == self_team_id)
 		if is_vote_member then
@@ -837,7 +837,10 @@ function blind_choice_preview.create_details_node(blind_context)
 							{
 								n = G.UIT.R,
 								config = { align = "cm", minh = 1.5 },
-								nodes = {
+								nodes = blind_choice.boss_animation and {
+									{ n = G.UIT.C, config = { align = "cm" }, nodes = { { n = G.UIT.O, config = { object = blind_choice.animation } } } },
+									{ n = G.UIT.C, config = { align = "cm" }, nodes = { { n = G.UIT.O, config = { object = blind_choice.boss_animation } } } },
+								} or {
 									{ n = G.UIT.O, config = { object = blind_choice.animation } },
 								},
 							},
@@ -915,7 +918,12 @@ function blind_choice_preview.create_details_node(blind_context)
 										true
 									),
 									create_text_node(
-										string.rep(localize("$"), blind_choice.config.dollars) .. "+",
+										string.rep(
+											localize("$"),
+											(MP.is_all_boss_normal_rewards_enabled and MP.is_all_boss_normal_rewards_enabled() and (blind_context.row == "Small" and 3 or blind_context.row == "Big" and 4))
+												or (blind_choice.config and blind_choice.config.dollars)
+												or 0
+										) .. "+",
 										0.35,
 										G.C.MONEY,
 										true
@@ -1273,7 +1281,7 @@ end
 
 ---@diagnostic disable-next-line: lowercase-global
 function create_UIBox_blind_choice(type, run_info)
-	if MP.LOBBY.code then
+	if MP.LOBBY.code or (MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled()) then
 		type = type or "Small"
 		local should_touch_state = not (MP.BLIND_CHOICE_INTERNAL and MP.BLIND_CHOICE_INTERNAL.suppress_state_touch)
 		if should_touch_state and not run_info then

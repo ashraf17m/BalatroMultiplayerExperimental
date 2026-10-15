@@ -202,14 +202,7 @@ function action_dispatch.build_protocol_v2_match_routes()
 	local route_noargs, route_field, route_fields, route_action = get_route_helpers()
 
 	return {
-		[build_protocol_route_key("match", "startGame", MATCH_STATE_SCHEMA_ID)] = route_fields("handle_start_game", {
-			"seed",
-			"stake",
-			"back",
-			"challenge",
-			"sleeve",
-			"cocktail",
-		}),
+		[build_protocol_route_key("match", "startGame", MATCH_STATE_SCHEMA_ID)] = route_action("handle_start_game"),
 		[build_protocol_route_key("match", "startBlind", MATCH_STATE_SCHEMA_ID)] = route_fields("handle_start_blind", {
 			"blindRow",
 			"blindKind",

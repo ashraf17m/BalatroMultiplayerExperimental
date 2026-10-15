@@ -40,6 +40,8 @@ local CORE_RUNTIME_FILES = {
 	"multiplayer/runtime/lobby_runtime.lua",
 	"multiplayer/runtime/match_runtime.lua",
 	"multiplayer/runtime/network_state_apply.lua",
+	"multiplayer/domain/reconnect.lua",
+	"multiplayer/reconnect_persistence.lua",
 	"multiplayer/runtime/resume_runtime.lua",
 	"multiplayer/runtime/action_recorder.lua",
 	"multiplayer/runtime/action_playback.lua",

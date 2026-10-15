@@ -106,6 +106,7 @@ function MP.PLATFORM.HOOKS.install_round_hooks()
 			end
 		end
 	end
+	MP.ensure_deterministic_orbital_choices = ensure_deterministic_orbital_choices
 
 	local reset_blinds_ref = reset_blinds
 	function reset_blinds()
@@ -142,6 +143,29 @@ function MP.PLATFORM.HOOKS.install_round_hooks()
 				G.GAME.round_resets.blind_choices.Small = mp_small_choice or G.GAME.round_resets.blind_choices.Small
 				G.GAME.round_resets.blind_choices.Big = mp_big_choice or G.GAME.round_resets.blind_choices.Big
 				G.GAME.round_resets.blind_choices.Boss = mp_boss_choice or G.GAME.round_resets.blind_choices.Boss
+			end
+		end
+		if MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled() then
+			local get_boss = get_new_boss or (type(get_new_boss) == "function" and get_new_boss)
+			if get_boss and G.GAME and G.GAME.round_resets and G.GAME.round_resets.blind_choices then
+				local real_ante = G.GAME.round_resets.ante or 1
+				local is_showdown = (real_ante % (G.GAME.win_ante or 8) == 0) and real_ante >= 2
+				if is_showdown then
+					G.GAME.round_resets.ante = real_ante - 1
+				end
+
+				local small_choice = G.GAME.round_resets.blind_choices.Small
+				if not small_choice or small_choice == "bl_small" then
+					G.GAME.round_resets.blind_choices.Small = get_boss()
+				end
+				local big_choice = G.GAME.round_resets.blind_choices.Big
+				if not big_choice or big_choice == "bl_big" then
+					G.GAME.round_resets.blind_choices.Big = get_boss()
+				end
+
+				if is_showdown then
+					G.GAME.round_resets.ante = real_ante
+				end
 			end
 		end
 	end

@@ -120,14 +120,14 @@ local function restore_cocktail_selection(context)
 		if Back and get_deck_from_name and center.name then
 			G.GAME.viewed_back = Back(get_deck_from_name(center.name))
 		else
-			G.GAME.viewed_back = center
+			G.GAME.viewed_back = (Back and Back(center)) or center
 		end
 	elseif center and deck_index and G.FUNCS and G.FUNCS.change_viewed_back then
 		G.FUNCS.change_viewed_back({ to_key = deck_index, to_val = deck_name })
 	elseif center and G.GAME and G.GAME.viewed_back and G.GAME.viewed_back.change_to then
 		G.GAME.viewed_back:change_to(center)
 	elseif center and G.GAME then
-		G.GAME.viewed_back = center
+		G.GAME.viewed_back = (Back and Back(center)) or center
 	end
 
 	if context.stake then
@@ -439,9 +439,14 @@ local function install_cocktail_controller_hooks(runtime)
 		"mp.cocktail.bulk_toggle",
 		{
 			after = function()
+				if not (runtime and runtime.get_selector_areas) then
+					return
+				end
 				local selector_areas = runtime.get_selector_areas()
-				if selector_areas[1] and selector_areas[1].cards then
-					local highlight = true
+				if not selector_areas or not selector_areas[1] or not selector_areas[1].cards then
+					return
+				end
+				local highlight = true
 					for i = 1, #selector_areas do
 						for j = 1, #selector_areas[i].cards do
 							if selector_areas[i].cards[j].highlighted then
@@ -464,7 +469,6 @@ local function install_cocktail_controller_hooks(runtime)
 						play_sound("cardSlide2", nil, 0.3)
 					end
 					runtime.cfg_edit(highlight)
-				end
 			end,
 		}
 	)

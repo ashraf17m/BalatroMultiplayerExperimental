@@ -41,24 +41,10 @@ local RulesetBase = SMODS.GameObject:extend({
 	end,
 })
 
-local function add_ruleset_reverse_index_entries(index, ruleset_key, entries)
-	if not index or not ruleset_key then
-		return
-	end
-	for _, key in ipairs(entries or {}) do
-		index[key] = index[key] or {}
-		index[key][#index[key] + 1] = ruleset_key
-	end
-end
-
 function MP.Ruleset(init)
 	if MP.resolve_layers then
 		init = MP.resolve_layers(init)
 	end
-
-	add_ruleset_reverse_index_entries(MP._JOKER_LAYERS, init and init.key, init and init.reworked_jokers)
-	add_ruleset_reverse_index_entries(MP._CONSUMABLE_LAYERS, init and init.key, init and init.reworked_consumables)
-	add_ruleset_reverse_index_entries(MP._TAG_LAYERS, init and init.key, init and init.reworked_tags)
 
 	return RulesetBase(init)
 end

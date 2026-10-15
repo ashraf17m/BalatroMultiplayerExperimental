@@ -57,7 +57,6 @@ local function ensure_wheelmoved_router()
 				local args = ctx.args or {}
 				if dispatch_wheelmoved_handlers(args[1], args[2]) then
 					ctx.skip_original = true
-					ctx.results = { n = 0 }
 				end
 			end,
 		}

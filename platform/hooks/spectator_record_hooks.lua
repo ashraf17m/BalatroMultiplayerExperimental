@@ -308,7 +308,7 @@ MP.HOOKS.register_method_hook(Game, "Game", "update_shop", "mp.spectator.shop_ui
 if Tag and Tag.yep then
 	MP.HOOKS.register_method_hook(Tag, "Tag", "yep", "mp.spectator.tag_yep_nil_hud", {
 		before = function(ctx, self)
-			if self and self.HUD_tag then
+			if not is_spectating() or (self and self.HUD_tag) then
 				return
 			end
 			local func = ctx.args and ctx.args[3]
@@ -329,7 +329,7 @@ end
 if Tag and Tag.nope then
 	MP.HOOKS.register_method_hook(Tag, "Tag", "nope", "mp.spectator.tag_nope_nil_hud", {
 		before = function(ctx, self)
-			if self and self.HUD_tag then
+			if not is_spectating() or (self and self.HUD_tag) then
 				return
 			end
 			if self and self.remove then
@@ -346,7 +346,7 @@ end
 if Tag and Tag.remove then
 	MP.HOOKS.register_method_hook(Tag, "Tag", "remove", "mp.spectator.tag_remove_nil_hud", {
 		before = function(ctx, self)
-			if self and self.HUD_tag then
+			if not is_spectating() or (self and self.HUD_tag) then
 				return
 			end
 			if self and self.remove_from_game then

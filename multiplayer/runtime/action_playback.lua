@@ -68,12 +68,11 @@ end
 function SPECTATOR.get_spectatable_players()
 	local spectatable = {}
 	local players = MP.LOBBY and MP.LOBBY.players or {}
-	local self_id = ((G and G.MP_ID or nil))
+	local self_id = (G and G.MP_ID)
 		or (MP.LOBBY and MP.LOBBY.client and (MP.LOBBY.client.id or MP.LOBBY.client.player_id))
-		or (G and G.MP_ID)
 
 	for _, player in ipairs(players) do
-		local is_spec = (player.is_spectator or player.role == "spectator")
+		local is_spec = MP.is_spectator_player(player)
 		local enemy = MP.GAME and MP.GAME.enemies and MP.GAME.enemies[player.id]
 		local lives = (enemy and enemy.lives ~= nil and enemy.lives) or player.lives
 		if player.id ~= self_id and not is_spec and (lives == nil or tonumber(lives) > 0) then
@@ -3629,9 +3628,10 @@ function SPECTATOR.handle_spectator_history(payload)
 		lobby_domain.update_run_deck(update)
 	end
 	if MP.UTILS and MP.UTILS.get_deck_key_from_name then
-		local deck_key = MP.UTILS.get_deck_key_from_name(back)
-		if deck_key and G and G.GAME then
-			G.GAME["viewed_back"] = (G and G.P_CENTERS and G.P_CENTERS[deck_key] or nil)
+		local deck_key = MP.UTILS.get_deck_key_from_name(back) or back
+		local deck_center = G and G.P_CENTERS and (G.P_CENTERS[deck_key] or (get_deck_from_name and get_deck_from_name(back)))
+		if deck_center and G and G.GAME then
+			G.GAME["viewed_back"] = Back and Back(deck_center) or nil
 		end
 	end
 

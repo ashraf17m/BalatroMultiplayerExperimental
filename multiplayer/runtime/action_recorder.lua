@@ -594,6 +594,10 @@ function RECORDER.record_action(action_type, payload)
 	RECORDER.step_index = RECORDER.step_index + 1
 	local step = RECORDER.step_index
 
+	if MP.has_lobby_spectators and not MP.has_lobby_spectators() then
+		return
+	end
+
 	-- Stream only the action name and vanilla inputs (indices). Never shop
 	-- contents, hand, or deck. REROLL_SHOP stays type+step with empty data.
 	local action_entry = {

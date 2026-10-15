@@ -1099,7 +1099,7 @@ function match_flow_runtime.handle_match_ended_runtime()
 	prepare_terminal_match_outcome()
 	local left = false
 	for _, player in ipairs((MP.LOBBY and MP.LOBBY.players) or {}) do
-		if player and player.is_disconnected and not player.is_spectator and player.role ~= "spectator" then
+		if player and player.is_disconnected and not MP.is_spectator_player(player) then
 			left = true
 			break
 		end
@@ -1172,13 +1172,18 @@ local function apply_state_update(method_name, ...)
 	return nil
 end
 
-function match_message_runtime.handle_start_game(seed, stake_str, back, challenge, sleeve, cocktail)
-	call_match_flow_runtime("start_match_runtime", seed, stake_str, {
-		back = back,
-		challenge = challenge,
-		sleeve = sleeve,
-		cocktail = cocktail,
-	})
+function match_message_runtime.handle_start_game(first_arg, stake_str, back, challenge, sleeve, cocktail)
+	if type(first_arg) == "table" then
+		local action = first_arg
+		call_match_flow_runtime("start_match_runtime", action.seed, action.stake, action)
+	else
+		call_match_flow_runtime("start_match_runtime", first_arg, stake_str, {
+			back = back,
+			challenge = challenge,
+			sleeve = sleeve,
+			cocktail = cocktail,
+		})
+	end
 end
 
 function match_message_runtime.handle_start_blind(blind_row, blind_kind, duel_role, blind_target)

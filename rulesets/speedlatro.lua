@@ -98,15 +98,10 @@ local function is_pvp_blind_entry_locked()
 end
 
 local function normalize_score_text(value)
-	local score_value = value or 0
-	if type(to_big) == "function" then
-		score_value = to_big(score_value)
+	if MP.UTILS and MP.UTILS.normalize_score_text then
+		return MP.UTILS.normalize_score_text(value)
 	end
-	local score_text = tostring(score_value)
-	if string.match(score_text, "[eE]") == nil and string.match(score_text, "[.]") then
-		score_text = string.sub(string.gsub(score_text, "%.", ","), 1, -3)
-	end
-	return string.gsub(score_text, ",", "")
+	return tostring(value or 0)
 end
 
 local function get_local_pvp_score()

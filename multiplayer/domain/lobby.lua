@@ -672,6 +672,14 @@ function LOBBY_DOMAIN.apply_option_update(options, state)
 		config[option_key] = option_value
 		if option_key == "modifier_layers" and MP.modifiers_parse then
 			MP.modifiers_parse(option_value or "")
+			config.all_boss_blinds = MP.has_modifier and MP.has_modifier("all_bosses") or false
+			config.all_boss_normal_scaling = MP.has_modifier and MP.has_modifier("all_boss_normal_scaling") or false
+			config.all_boss_normal_rewards = MP.has_modifier and MP.has_modifier("all_boss_normal_rewards") or false
+			if MP.UI.update_lobby_option_toggle then
+				MP.UI.update_lobby_option_toggle("all_boss_blinds")
+				MP.UI.update_lobby_option_toggle("all_boss_normal_scaling")
+				MP.UI.update_lobby_option_toggle("all_boss_normal_rewards")
+			end
 		end
 		if MP.SHARED_LOBBY_DECK_OPTION_KEYS and MP.SHARED_LOBBY_DECK_OPTION_KEYS[option_key] then
 			shared_deck_changed = true

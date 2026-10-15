@@ -478,11 +478,7 @@ local function build_match_lobby_player_row_model(player, index, opts)
 
 	-- Spectator means spectator; eliminated players are conveyed by lives = 0
 	-- in the lives lane, not by a spectator chip.
-	row_model.is_spectator = not not (
-		row_model.is_spectator
-		or player.is_spectator
-		or player.role == "spectator"
-	)
+	row_model.is_spectator = not not (row_model.is_spectator or MP.is_spectator_player(player))
 
 	row_model.show_lives_lane = not lobby_context.is_coop_gamemode
 	if row_model.show_lives_lane then
@@ -714,7 +710,7 @@ local function create_match_lobby_player_row(lobby_player, row_index, lobby_cont
 
 	ROW_LAYOUT.append_row_slot(
 		row_nodes,
-		ROW_LAYOUT.create_spectator_chip(model.is_spectator or model.role == "spectator"),
+		ROW_LAYOUT.create_spectator_chip(model.is_spectator),
 		1.05
 	)
 
@@ -942,19 +938,16 @@ local function create_settings_toggle_row(Disableable_Toggle, toggle_spec)
 	})
 end
 
+local SCORING_RULE_LOC_KEYS = {
+	median = "k_median",
+	geometric = "k_geometric",
+	custom = "k_custom_score",
+	average = "k_beat_average",
+}
+
 local function get_scoring_rule_label()
-	local config = MP.LOBBY and MP.LOBBY.config or {}
-	local score_rule = config.pvp_score_rule
-	if score_rule == "median" then
-		return localize("k_median")
-	elseif score_rule == "geometric" then
-		return localize("k_geometric")
-	elseif score_rule == "custom" then
-		return localize("k_custom_score")
-	elseif score_rule == "average" then
-		return localize("k_beat_average")
-	end
-	return localize("k_highest_score")
+	local score_rule = MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.pvp_score_rule
+	return localize(SCORING_RULE_LOC_KEYS[score_rule] or "k_highest_score")
 end
 
 local function create_settings_value_row(label_key, value_text)

@@ -1,11 +1,5 @@
 MP.Layers = MP.Layers or {}
 
--- Reverse indices are populated for future layer-based object gating, but this
--- skeleton intentionally does not install the upstream default-deny pool hooks.
-MP._JOKER_LAYERS = MP._JOKER_LAYERS or {}
-MP._CONSUMABLE_LAYERS = MP._CONSUMABLE_LAYERS or {}
-MP._TAG_LAYERS = MP._TAG_LAYERS or {}
-
 MP._LAYER_ARRAY_FIELDS = MP._LAYER_ARRAY_FIELDS or {
 	"banned_jokers",
 	"banned_consumables",
@@ -73,13 +67,6 @@ local function append_list(target, source)
 	end
 end
 
-local function add_reverse_index_entries(index, layer_name, entries)
-	for _, key in ipairs(entries or {}) do
-		index[key] = index[key] or {}
-		index[key][#index[key] + 1] = layer_name
-	end
-end
-
 function MP.Layer(name, definition)
 	if type(name) ~= "string" or name == "" then
 		error("Layer name must be a non-empty string")
@@ -89,9 +76,6 @@ function MP.Layer(name, definition)
 	end
 
 	MP.Layers[name] = definition
-	add_reverse_index_entries(MP._JOKER_LAYERS, name, definition.reworked_jokers)
-	add_reverse_index_entries(MP._CONSUMABLE_LAYERS, name, definition.reworked_consumables)
-	add_reverse_index_entries(MP._TAG_LAYERS, name, definition.reworked_tags)
 
 	return definition
 end

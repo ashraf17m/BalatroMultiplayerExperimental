@@ -10,13 +10,7 @@ local function is_sandbox_layer_active()
 	return MP.is_layer_active and MP.is_layer_active("sandbox")
 end
 
-local function copy_shallow(source)
-	local copy = {}
-	for key, value in pairs(source or {}) do
-		copy[key] = value
-	end
-	return copy
-end
+local copy_shallow = MP.UTILS.copy_shallow
 
 function MP.EC.register_sandbox_joker(definition)
 	local joker_definition = copy_shallow(definition)

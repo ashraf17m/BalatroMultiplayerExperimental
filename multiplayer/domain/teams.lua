@@ -4,15 +4,10 @@ MP.DOMAIN.TEAMS = MP.DOMAIN.TEAMS or {}
 local TEAMS_DOMAIN = MP.DOMAIN.TEAMS
 
 local function get_normalized_score_text(score_value)
-	if type(score_value) == "string" then
-		return string.gsub(score_value, ",", "")
+	if MP.UTILS and MP.UTILS.normalize_score_text then
+		return MP.UTILS.normalize_score_text(score_value)
 	end
-
-	local score_text = tostring(to_big(score_value or 0))
-	if string.match(score_text, "[eE]") == nil and string.match(score_text, "[.]") then
-		score_text = string.sub(string.gsub(score_text, "%.", ","), 1, -3)
-	end
-	return string.gsub(score_text, ",", "")
+	return tostring(score_value or 0)
 end
 
 local function get_local_score_text_from_context(is_cooperative_blind, chips)

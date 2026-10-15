@@ -5,42 +5,85 @@ local trace_runtime_event = (MP.UTILS and MP.UTILS.trace_runtime_event) or funct
 local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
 local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or {}
 
-local function set_state_complete(state_complete) G.STATE_COMPLETE = state_complete end
-
-local function set_game_state(state) G.STATE = state end
-
 local function transition_to_state(state, state_complete)
 	if state_complete ~= nil then
-		set_state_complete(state_complete)
+		G.STATE_COMPLETE = state_complete
 	end
-
-	set_game_state(state)
+	G.STATE = state
 end
-
-local function set_blind_pvp_flag(active) G.GAME.blind.pvp = not not active end
-
-local function mark_after_pvp_context() G.after_pvp = true end
-
-local function set_current_round_hands_left(hands_left) G.GAME.current_round.hands_left = hands_left end
 
 local function is_coop_run_active()
 	return MP.is_coop_run and MP.is_coop_run()
 end
 
+local function is_team_cooperative_blind()
+	return not is_coop_run_active()
+		and not not (teams_domain.is_cooperative_blind and teams_domain.is_cooperative_blind())
+end
+
 local function is_cooperative_server_blind()
 	return is_coop_run_active()
-		or (teams_domain.is_cooperative_blind and teams_domain.is_cooperative_blind())
+		or is_team_cooperative_blind()
 		or (MP.is_coop_blind and MP.is_coop_blind())
+end
+
+local function to_insane_score(value)
+	if not (MP.INSANE_INT and MP.INSANE_INT.from_string) then
+		return nil
+	end
+	if type(value) == "table" then
+		if value.coefficient ~= nil or value.coeffiocient ~= nil or value.exponent ~= nil or value.e_count ~= nil then
+			return value
+		end
+	end
+
+	local ok, score = pcall(MP.INSANE_INT.from_string, tostring(value or "0"))
+	if not ok then
+		return nil
+	end
+	return score
+end
+
+local function is_cooperative_blind_already_cleared_locally()
+	if not (
+		teams_domain.get_cooperative_blind_score
+		and teams_domain.get_cooperative_blind_target
+		and MP.INSANE_INT
+		and MP.INSANE_INT.greater_than
+	) then
+		return false
+	end
+
+	local ok_score, score = pcall(teams_domain.get_cooperative_blind_score)
+	if not ok_score or not score then
+		return false
+	end
+
+	local ok_target, target = pcall(teams_domain.get_cooperative_blind_target)
+	if not ok_target then
+		return false
+	end
+
+	target = to_insane_score(target)
+	if not target then
+		return false
+	end
+
+	local ok_compare, target_is_greater = pcall(MP.INSANE_INT.greater_than, target, score)
+	return ok_compare and not target_is_greater
 end
 
 local function is_cooperative_round_ended()
 	if not MP.GAME then
 		return false
 	end
-	if is_coop_run_active() then
-		return not not MP.GAME.end_coop_blind
+	if MP.GAME.end_coop_blind then
+		return true
 	end
-	return not not MP.GAME.end_pvp
+	if is_team_cooperative_blind() and is_cooperative_blind_already_cleared_locally() then
+		return true
+	end
+	return false
 end
 
 local function enter_coop_new_round(options)
@@ -65,15 +108,6 @@ local function enter_coop_new_round(options)
 	if MP.GAME then
 		MP.GAME.end_coop_blind = false
 		MP.GAME.end_coop_lost = false
-	end
-	-- Teams cooperative blinds still end via end_pvp and reuse this wait path.
-	if not is_coop_run_active() then
-		if match_domain.clear_end_pvp then
-			match_domain.clear_end_pvp()
-		end
-		if MP.GAME then
-			MP.GAME.end_pvp = false
-		end
 	end
 end
 
@@ -216,7 +250,7 @@ local function consume_and_send_match_asteroids()
 end
 
 local function prepare_first_pvp_blind_draw_to_hand()
-	set_blind_pvp_flag(G.GAME.round_resets.pvp_blind_choices[G.GAME.blind_on_deck])
+	G.GAME.blind.pvp = not not G.GAME.round_resets.pvp_blind_choices[G.GAME.blind_on_deck]
 	trace_runtime_event("run_flow.prepare_first_blind_draw_to_hand", { blind_on_deck = G.GAME.blind_on_deck, is_pvp_boss = MP.is_pvp_boss(), pvp_flag = G.GAME.blind.pvp })
 	if not MP.is_pvp_boss() then
 		return
@@ -224,7 +258,7 @@ local function prepare_first_pvp_blind_draw_to_hand()
 
 	queue_pvp_blind_intro_hud_update()
 	unlock_pincher_for_pvp_blind()
-	mark_after_pvp_context()
+	G.after_pvp = true
 	consume_and_send_match_asteroids()
 end
 
@@ -327,19 +361,26 @@ local function should_wait_after_server_resolved_hand()
 	return G.GAME.current_round.hands_left < 1
 end
 
-local function wait_for_server_resolved_deck_out()
-	trace_runtime_event("run_flow.server_resolved_deck_out_wait", {
+local function wait_for_deck_out_resolution(is_coop)
+	trace_runtime_event(is_coop and "run_flow.coop_deck_out_wait" or "run_flow.server_resolved_deck_out_wait", {
 		blind_chips = G.GAME.blind and G.GAME.blind.chips or nil,
 		chips = G.GAME.chips,
 	})
 
+	if is_coop then
+		MP.GAME.coop_deck_out_waiting = true
+	end
 	MP.GAME.round_ended = false
 	MP.GAME.duplicate_end = false
-	set_current_round_hands_left(0)
-	set_state_complete(true)
+	G.GAME.current_round.hands_left = 0
+	G.STATE_COMPLETE = true
 	show_wait_for_enemy_hand_text()
 	MP.ACTIONS.play_hand(G.GAME.chips or 0, 0, { blind_target = get_current_blind_target() })
 	return true
+end
+
+local function wait_for_server_resolved_deck_out()
+	return wait_for_deck_out_resolution(false)
 end
 
 local function resolve_server_hand_played_event()
@@ -390,7 +431,7 @@ function Game:update_hand_played(dt)
 	remove_run_buttons_and_shop(self)
 
 	if not G.STATE_COMPLETE then
-		set_state_complete(true)
+		G.STATE_COMPLETE = true
 		queue_server_hand_played_event()
 	end
 
@@ -440,7 +481,7 @@ end
 local function wait_for_enemy_to_reach_blind()
 	trace_runtime_event("run_flow.wait_for_enemy_furthest_blind", { furthest_blind = MP.GAME.furthest_blind, lives = MP.GAME.lives })
 
-	set_state_complete(true)
+	G.STATE_COMPLETE = true
 	G.FUNCS.draw_from_hand_to_discard()
 	attention_text({
 		scale = 0.8,
@@ -467,19 +508,7 @@ local function should_wait_for_cooperative_deck_out_resolution()
 end
 
 local function wait_for_cooperative_deck_out_resolution()
-	trace_runtime_event("run_flow.coop_deck_out_wait", {
-		chips = G.GAME.chips,
-		blind_chips = G.GAME.blind and G.GAME.blind.chips or nil,
-	})
-
-	MP.GAME.coop_deck_out_waiting = true
-	MP.GAME.round_ended = false
-	MP.GAME.duplicate_end = false
-	set_current_round_hands_left(0)
-	set_state_complete(true)
-	show_wait_for_enemy_hand_text()
-	MP.ACTIONS.play_hand(G.GAME.chips or 0, 0, { blind_target = get_current_blind_target() })
-	return true
+	return wait_for_deck_out_resolution(true)
 end
 
 local function should_release_cooperative_deck_out_resolution()
@@ -492,59 +521,13 @@ local function release_cooperative_deck_out_resolution()
 	MP.GAME.coop_deck_out_resolved = true
 	MP.GAME.round_ended = false
 	MP.GAME.duplicate_end = false
-	set_state_complete(false)
+	G.STATE_COMPLETE = false
 end
 
 local function finish_resolved_cooperative_deck_out()
 	release_cooperative_deck_out_resolution()
 	transition_to_state(G.STATES.NEW_ROUND, false)
 	return true
-end
-
-local function to_insane_score(value)
-	if not (MP.INSANE_INT and MP.INSANE_INT.from_string) then
-		return nil
-	end
-	if type(value) == "table" then
-		if value.coefficient ~= nil or value.coeffiocient ~= nil or value.exponent ~= nil or value.e_count ~= nil then
-			return value
-		end
-	end
-
-	local ok, score = pcall(MP.INSANE_INT.from_string, tostring(value or "0"))
-	if not ok then
-		return nil
-	end
-	return score
-end
-
-local function is_cooperative_blind_already_cleared_locally()
-	if not (
-		teams_domain.get_cooperative_blind_score
-		and teams_domain.get_cooperative_blind_target
-		and MP.INSANE_INT
-		and MP.INSANE_INT.greater_than
-	) then
-		return false
-	end
-
-	local ok_score, score = pcall(teams_domain.get_cooperative_blind_score)
-	if not ok_score or not score then
-		return false
-	end
-
-	local ok_target, target = pcall(teams_domain.get_cooperative_blind_target)
-	if not ok_target then
-		return false
-	end
-
-	target = to_insane_score(target)
-	if not target then
-		return false
-	end
-
-	local ok_compare, target_is_greater = pcall(MP.INSANE_INT.greater_than, target, score)
-	return ok_compare and not target_is_greater
 end
 
 local function finish_locally_cleared_cooperative_deck_out()
@@ -581,7 +564,7 @@ function Game:update_new_round(dt)
 		release_cooperative_deck_out_resolution()
 	end
 
-	if is_cooperative_round_ended() and is_cooperative_server_blind() then
+	if MP.GAME and MP.GAME.end_coop_blind and is_cooperative_server_blind() then
 		enter_coop_new_round({
 			state_complete = false,
 		})
@@ -628,7 +611,7 @@ local function release_duel_bye_round_eval_wait_if_ready()
 	if match_domain.clear_end_pvp then
 		match_domain.clear_end_pvp()
 	end
-	set_state_complete(false)
+	G.STATE_COMPLETE = false
 	return true
 end
 
@@ -654,7 +637,7 @@ function Game:update_round_eval(dt)
 	release_duel_bye_round_eval_wait_if_ready()
 	if should_wait_for_duel_bye_round_result() then
 		if not G.STATE_COMPLETE then
-			set_state_complete(true)
+			G.STATE_COMPLETE = true
 			show_wait_for_duel_round_text()
 		end
 		return
@@ -676,7 +659,7 @@ end
 local function handle_empty_deck_selecting_hand()
 	trace_runtime_event("run_flow.empty_deck_selecting_hand", { chips = G.GAME.chips, server_resolved_blind = MP.is_server_resolved_blind() })
 
-	set_current_round_hands_left(0)
+	G.GAME.current_round.hands_left = 0
 	if not MP.is_server_resolved_blind() then
 		transition_to_state(G.STATES.NEW_ROUND, false)
 	else

@@ -28,10 +28,6 @@ local function get_current_location_type()
 	return location:match("^([^-]+)") or location
 end
 
-local function suppress_original_result(ctx)
-	ctx.results = { n = 0 }
-end
-
 MP.HOOKS.register_method_hook(Game, "Game", "update_shop", "mp.run_runtime.location_shop", {
 	before = function()
 		if not G.STATE_COMPLETE then
@@ -41,14 +37,11 @@ MP.HOOKS.register_method_hook(Game, "Game", "update_shop", "mp.run_runtime.locat
 		if MP.LOBBY.code and not G.STATE_COMPLETE and not G.GAME.USING_RUN then
 			if get_current_location_type() ~= "loc_shop" then
 				if match_domain.set_spent_before_shop then
-					match_domain.set_spent_before_shop(to_big(MP.GAME.spent_total) + to_big(0))
+					match_domain.set_spent_before_shop(to_big(MP.GAME.spent_total or 0))
 				end
 			end
 			set_multiplayer_location("loc_shop")
 		end
-	end,
-	after = function(ctx)
-		suppress_original_result(ctx)
 	end,
 })
 
@@ -58,7 +51,6 @@ MP.HOOKS.register_method_hook(Game, "Game", "update_blind_select", "mp.run_runti
 			set_multiplayer_location("loc_selecting")
 		end
 	end,
-	after = suppress_original_result,
 })
 
 MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.run_runtime.start_run", {
@@ -76,8 +68,6 @@ MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.run_runtime.start_r
 		if MP.sync_local_money_state then
 			MP.sync_local_money_state()
 		end
-
-		suppress_original_result(ctx)
 
 		if not MP.LOBBY.client.connected or not MP.LOBBY.code then return end
 

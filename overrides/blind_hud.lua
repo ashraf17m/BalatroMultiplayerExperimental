@@ -18,18 +18,7 @@ local function get_server_coop_blind_amount()
 	return MP.GAME and MP.GAME.coop_blind_server_target_chips or nil
 end
 
-local function to_score_number(value)
-	if BALATRO.to_score_number then
-		return BALATRO.to_score_number(value)
-	end
-	if type(value) == "number" then
-		return value
-	end
-	if value == nil then
-		return nil
-	end
-	return tonumber((string.gsub(tostring(value), ",", "")))
-end
+local to_score_number = BALATRO.to_score_number or function(v) return tonumber(v) end
 
 local function get_scaled_coop_blind_amount(self)
 	if not (MP.is_coop_blind and MP.is_coop_blind()) then
@@ -84,7 +73,28 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "draw", "mp.blind_hud.hide_floatin
 	before = function(ctx, self)
 		if self.hide_floating_icon then
 			ctx.skip_original = true
-			ctx.results = { n = 0 }
+			return
+		end
+
+		if self.boss_animatedSprite and (not self.states or self.states.visible ~= false) then
+			local sprite = self.children and self.children.animatedSprite
+			if sprite then
+				local sep = 0.7
+				sprite.VT.x = sprite.VT.x - sep
+				sprite:draw_shader("dissolve", 0.05)
+				sprite:draw_shader("dissolve")
+				sprite.VT.x = sprite.VT.x + sep
+
+				self.boss_animatedSprite.VT.x = sprite.VT.x + sep
+				self.boss_animatedSprite.VT.y = sprite.VT.y
+				self.boss_animatedSprite.VT.r = sprite.VT.r
+				self.boss_animatedSprite.VT.scale = sprite.VT.scale
+				self.boss_animatedSprite:draw_shader("dissolve", 0.05)
+				self.boss_animatedSprite:draw_shader("dissolve")
+
+				ctx.skip_original = true
+				return
+			end
 		end
 	end,
 })
@@ -140,14 +150,41 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 		local reset = ctx.args and ctx.args[2] or nil
 		local blind_key = (blind and blind.key) or (self and self.name) or nil
 		local is_pvp_blind = blind_key == "bl_mp_nemesis"
-		if not is_pvp_blind then
+		local is_pvp_round = is_pvp_blind
+			or not not (G.GAME and G.GAME.round_resets and G.GAME.round_resets.pvp_blind_choices and G.GAME.round_resets.pvp_blind_choices[G.GAME.blind_on_deck])
+		local is_dual_pvp_boss = is_pvp_round and not is_pvp_blind and not not (self.boss or (blind and blind.boss))
+		if not is_pvp_blind and not is_dual_pvp_boss then
+			self.pvp = nil
 			if blind then
 				if not reset then
 					clear_coop_blind_base(self)
 				end
 				apply_coop_blind_score_scaling(self)
+				if MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled() then
+					local blind_on_deck = G.GAME and G.GAME.blind_on_deck
+					if MP.is_all_boss_normal_scaling_enabled and MP.is_all_boss_normal_scaling_enabled() then
+						if blind_on_deck == "Small" then
+							self.chips = math.floor(self.chips * 0.5)
+						elseif blind_on_deck == "Big" then
+							self.chips = math.floor(self.chips * 0.75)
+						end
+						local num_fmt = number_format or (type(number_format) == "function" and number_format)
+						self.chip_text = num_fmt and num_fmt(self.chips) or tostring(self.chips)
+					end
+					if MP.is_all_boss_normal_rewards_enabled and MP.is_all_boss_normal_rewards_enabled() then
+						if blind_on_deck == "Small" then self.dollars = 3
+						elseif blind_on_deck == "Big" then self.dollars = 4 end
+						if G.GAME and G.GAME.current_round then
+							G.GAME.current_round.dollars_to_be_earned = self.dollars > 0 and (string.rep(localize("$"), self.dollars) .. "") or ""
+						end
+					end
+				end
 			elseif not reset then
 				clear_coop_blind_base(self)
+			end
+			if self.boss_animatedSprite then
+				self.boss_animatedSprite:remove()
+				self.boss_animatedSprite = nil
 			end
 			self.hide_floating_icon = false
 			if has_blind_hud_context() and MP.UI.reset_blind_HUD
@@ -158,7 +195,22 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 			return
 		end
 
-		if is_pvp_blind then
+		if is_dual_pvp_boss then
+			local boss_atlas_key = (blind and blind.atlas) or "blind_chips"
+			local boss_atlas = BALATRO.get_animation_atlas(boss_atlas_key) or BALATRO.get_animation_atlas("blind_chips")
+			local boss_pos = (blind and blind.pos) or (G.P_BLINDS and G.P_BLINDS.bl_small and G.P_BLINDS.bl_small.pos) or { x = 0, y = 0 }
+			if self.boss_animatedSprite then
+				self.boss_animatedSprite:remove()
+			end
+			self.boss_animatedSprite = BALATRO.create_animated_sprite(self.T.x, self.T.y, self.T.w, self.T.h, boss_atlas, boss_pos)
+			BALATRO.apply_multiplayer_blind_sprite(MP.UTILS.get_pvp_blind_key())
+		elseif self.boss_animatedSprite then
+			self.boss_animatedSprite:remove()
+			self.boss_animatedSprite = nil
+		end
+
+		if is_pvp_round then
+			self.pvp = true
 			local is_bye = MP.is_duel_bye_blind and MP.is_duel_bye_blind()
 			if is_bye then
 				local ante = (G.GAME and G.GAME.round_resets and (G.GAME.round_resets.blind_ante or G.GAME.round_resets.ante)) or 1
@@ -199,6 +251,15 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 		end
 		G.ARGS.spin.real = (G.SETTINGS.reduced_motion and 0 or 1) * (boss and (showdown and 0.5 or 0.25) or 0)
 		ctx.results = { n = 0 }
+	end,
+})
+
+MP.HOOKS.register_method_hook(Blind, "Blind", "defeat", "mp.blind_hud.clean_boss_sprite", {
+	after = function(ctx, self)
+		if self and self.boss_animatedSprite then
+			self.boss_animatedSprite:remove()
+			self.boss_animatedSprite = nil
+		end
 	end,
 })
 

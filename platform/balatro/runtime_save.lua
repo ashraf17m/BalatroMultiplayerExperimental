@@ -55,12 +55,29 @@ function BALATRO.read_saved_table(path)
 end
 
 function BALATRO.write_saved_table(path, data)
-	if type(path) ~= "string" or path == "" or not compress_and_save then
+	if type(path) ~= "string" or path == "" then
 		return false
 	end
 
-	local ok, result = pcall(compress_and_save, path, data)
-	return ok and result ~= false
+	if compress_and_save then
+		local ok, result = pcall(compress_and_save, path, data)
+		if ok and BALATRO.file_exists(path) then
+			return true
+		end
+	end
+
+	if love and love.filesystem and love.filesystem.write and love.data and love.data.compress and STR_PACK then
+		local ok = pcall(function()
+			local save_string = type(data) == "table" and STR_PACK(data) or data
+			local compressed = love.data.compress("string", "deflate", save_string, 1)
+			love.filesystem.write(path, compressed)
+		end)
+		if ok and BALATRO.file_exists(path) then
+			return true
+		end
+	end
+
+	return false
 end
 
 return BALATRO

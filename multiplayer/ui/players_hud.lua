@@ -57,9 +57,7 @@ local function clean_score_text(score_text)
 	return cleaned_score_text
 end
 
-local function is_finite_number(value)
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local is_finite_number = MP.UTILS.is_finite_number
 
 local function try_parse_score_int(score_text)
 	local ok, score_int = pcall(MP.INSANE_INT.from_string, clean_score_text(score_text))
@@ -1876,19 +1874,14 @@ local function get_local_hands_left()
 	return (G and G.GAME and G.GAME.current_round and G.GAME.current_round.hands_left or nil)
 end
 
-local function player_is_spectator(player)
-	return not not (player and (player.is_spectator or player.role == "spectator"))
-end
+local player_is_spectator = MP.is_spectator_player
 
 local function client_is_spectator()
 	if MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role) then
 		return true
 	end
-	local lobby_client = MP.LOBBY and MP.LOBBY.client
-	if lobby_client and (lobby_client.is_spectator or lobby_client.role == "spectator") then
-		return true
-	end
-	return player_is_spectator(MP.get_self_lobby_player and MP.get_self_lobby_player() or nil)
+	return player_is_spectator(MP.LOBBY and MP.LOBBY.client)
+		or player_is_spectator(MP.get_self_lobby_player and MP.get_self_lobby_player())
 end
 
 local function build_self_standings_player()
@@ -1988,7 +1981,8 @@ local function add_enemy_standings_player(players, included_ids, player_id, enem
 	if player_id == nil or included_ids[player_id] then
 		return
 	end
-	if player_is_spectator(get_lobby_player(player_id)) then
+	local lp = get_lobby_player(player_id)
+	if (lp and player_is_spectator(lp)) or (enemy and (enemy.is_spectator or player_is_spectator(enemy))) then
 		return
 	end
 
@@ -2073,7 +2067,9 @@ function MP.UI.get_live_match_standings_players()
 	end
 
 	for player_id, enemy in pairs(enemies) do
-		add_enemy_standings_player(players, included_ids, player_id, enemy)
+		if get_lobby_player(player_id) then
+			add_enemy_standings_player(players, included_ids, player_id, enemy)
+		end
 	end
 
 	add_dummy_standings_players(players, included_ids)

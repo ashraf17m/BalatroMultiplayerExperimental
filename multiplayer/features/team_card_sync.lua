@@ -4,15 +4,16 @@ MP.SYNC.TEAM_CARD = team_card_sync
 MP.TEAM_CARD_SUSPENDED = MP.TEAM_CARD_SUSPENDED or false
 MP.TEAM_CARD_INITIALIZING = MP.TEAM_CARD_INITIALIZING or false
 
+if team_card_sync._loaded then
+	return
+end
+team_card_sync._loaded = true
+
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 
 -- ============================================================================
 -- 1. Snapshot Serialization & Deserialization (from team_card_sync_snapshot.lua)
 -- ============================================================================
-if team_card_sync._snapshot_loaded then
-	return
-end
-team_card_sync._snapshot_loaded = true
 
 local ok_json, json = pcall(require, "json")
 if not ok_json then json = rawget(_G, "json") end
@@ -89,9 +90,7 @@ function team_card_sync.require_snapshot_api(name)
 	return value
 end
 
-local function is_safe_number(value)
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local is_safe_number = MP.UTILS.is_safe_number
 
 local function get_card_front_key(card)
 	local key = card and card.config and card.config.card_key
@@ -349,6 +348,11 @@ function team_card_sync.sanitize_card_save(card, card_save)
 	end
 	sanitized.save_fields.center = center_key
 
+	if type(sanitized.ability) ~= "table" then
+		sanitized.ability = (card and type(card.ability) == "table" and copy_table(card.ability))
+			or { set = "Default", name = "Default" }
+	end
+
 	return sanitized
 end
 
@@ -577,6 +581,18 @@ local function apply_card_save_snapshot(card, snapshot)
 	end)
 	team_card_sync.restore_local_card_runtime(card, runtime)
 
+	if not card.ability then
+		local center = card.config and card.config.center
+			or (G and G.P_CENTERS and card.config and card.config.center_key and G.P_CENTERS[card.config.center_key])
+			or (G and G.P_CENTERS and G.P_CENTERS.c_base)
+		if center and type(card.set_ability) == "function" then
+			pcall(card.set_ability, card, center, true)
+		end
+		if not card.ability then
+			card.ability = { set = "Default", name = "Default" }
+		end
+	end
+
 	return ok
 end
 
@@ -636,14 +652,7 @@ end
 -- ============================================================================
 -- 2. Card Identity & Tagging (from team_card_sync_identity.lua)
 -- ============================================================================
-if team_card_sync._identity_loaded then
-	return
-end
-team_card_sync._identity_loaded = true
-
-
-local function get_card_front_key(...) return team_card_sync.get_card_front_key(...) end
-local function cache_all_playing_card_snapshots(...) return team_card_sync.cache_all_playing_card_snapshots(...) end
+local cache_all_playing_card_snapshots = team_card_sync.cache_all_playing_card_snapshots
 
 local card_by_id_cache = setmetatable({}, { __mode = "v" })
 
@@ -753,26 +762,20 @@ end
 -- ============================================================================
 -- 3. Network Application & Relaying (from team_card_sync_apply.lua)
 -- ============================================================================
-if team_card_sync._apply_loaded then
-	return
-end
-team_card_sync._apply_loaded = true
-
-
 local is_applying_remote_change = false
 local removed_card_ids = {}
 
-local function get_card_by_id(...) return team_card_sync.get_card_by_id(...) end
-local function encode_snapshot(...) return team_card_sync.encode_snapshot(...) end
-local function encode_snapshot_for_compare(...) return team_card_sync.encode_snapshot_for_compare(...) end
-local function decode_snapshot_data(...) return team_card_sync.decode_snapshot_data(...) end
-local function apply_snapshot_to_card(...) return team_card_sync.apply_snapshot_to_card(...) end
-local function get_card_snapshot(...) return team_card_sync.get_card_snapshot(...) end
-local function snapshot_to_center_key(...) return team_card_sync.snapshot_to_center_key(...) end
-local function snapshot_to_base_key(...) return team_card_sync.snapshot_to_base_key(...) end
-local function assign_card_id(...) return team_card_sync.assign_card_id(...) end
-local function mark_card_ready_for_team_sync(...) return team_card_sync.mark_card_ready_for_team_sync(...) end
-local function ensure_card_base_runtime(...) return team_card_sync.ensure_card_base_runtime(...) end
+local get_card_by_id = team_card_sync.get_card_by_id
+local encode_snapshot = team_card_sync.encode_snapshot
+local encode_snapshot_for_compare = team_card_sync.encode_snapshot_for_compare
+local decode_snapshot_data = team_card_sync.decode_snapshot_data
+local apply_snapshot_to_card = team_card_sync.apply_snapshot_to_card
+local get_card_snapshot = team_card_sync.get_card_snapshot
+local snapshot_to_center_key = team_card_sync.snapshot_to_center_key
+local snapshot_to_base_key = team_card_sync.snapshot_to_base_key
+local assign_card_id = team_card_sync.assign_card_id
+local mark_card_ready_for_team_sync = team_card_sync.mark_card_ready_for_team_sync
+local ensure_card_base_runtime = team_card_sync.ensure_card_base_runtime
 
 local SHARED_INITIAL_CARD_ID_PATTERN = "^TEAM_%d+$"
 
@@ -1378,12 +1381,6 @@ end
 -- ============================================================================
 -- 4. Pending Remote Changes Queue (from team_card_sync_pending.lua)
 -- ============================================================================
-if team_card_sync._pending_loaded then
-	return
-end
-team_card_sync._pending_loaded = true
-
-
 local TEAM_CARD_REMOTE_APPLY_RETRY_DELAY = 0.1
 
 local function create_change_queue()
@@ -1607,13 +1604,7 @@ end
 -- ============================================================================
 -- 5. Card Sync Animations (from team_card_sync_animation.lua)
 -- ============================================================================
-if team_card_sync._animation_loaded then
-	return
-end
-team_card_sync._animation_loaded = true
-
-
-local function get_card_by_id(...) return team_card_sync.get_card_by_id(...) end
+local get_card_by_id = team_card_sync.get_card_by_id
 
 local function apply_remote_team_card_changes_now(changes, options)
 	if team_card_sync.apply_remote_changes_now then
@@ -1755,16 +1746,10 @@ end
 -- ============================================================================
 -- 6. Team Card Restore & Run Setup (from team_card_sync_restore.lua)
 -- ============================================================================
-if team_card_sync._restore_loaded then
-	return
-end
-team_card_sync._restore_loaded = true
-
-
-local function get_card_id_suffix(...) return team_card_sync.get_card_id_suffix(...) end
-local function mark_card_ready_for_team_sync(...) return team_card_sync.mark_card_ready_for_team_sync(...) end
-local function finalize_team_card_setup(...) return team_card_sync.finalize_team_card_setup(...) end
-local function assign_initial_team_card_ids(...) return team_card_sync.assign_initial_team_card_ids(...) end
+local get_card_id_suffix = team_card_sync.get_card_id_suffix
+local mark_card_ready_for_team_sync = team_card_sync.mark_card_ready_for_team_sync
+local finalize_team_card_setup = team_card_sync.finalize_team_card_setup
+local assign_initial_team_card_ids = team_card_sync.assign_initial_team_card_ids
 
 local function get_playing_cards()
 	return (G and G.playing_cards) or nil

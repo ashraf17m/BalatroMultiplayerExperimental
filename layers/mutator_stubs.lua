@@ -17,3 +17,8 @@ MP.Layer("rubber_band", {})
 -- Every hand played nudges the opponent's target up slightly.
 -- Intended hook: playHand / enemy-score sync.
 MP.Layer("score_tax", {})
+
+-- All boss blinds modifier layers:
+MP.Layer("all_bosses", {})
+MP.Layer("all_boss_normal_scaling", {})
+MP.Layer("all_boss_normal_rewards", {})

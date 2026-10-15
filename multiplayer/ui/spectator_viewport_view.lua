@@ -361,9 +361,13 @@ if MP.GAME_UPDATE_CYCLE and MP.GAME_UPDATE_CYCLE.register_after then
 					MP.UI.bring_spectator_bars_to_front()
 				end
 			end
-		elseif (not MP.SPECTATOR or not MP.SPECTATOR.is_spectating or not G or G.STAGE ~= G.STAGES.RUN) and G and G.mp_spectator_bar then
-			MP.UI.hide_spectator_viewport()
-			MP.UI.restore_spectator_input()
+		elseif not MP.SPECTATOR or not MP.SPECTATOR.is_spectating or not G or G.STAGE ~= G.STAGES.RUN then
+			if G and G.mp_spectator_bar then
+				MP.UI.hide_spectator_viewport()
+			end
+			if next(disabled_input_nodes) ~= nil then
+				MP.UI.restore_spectator_input()
+			end
 		end
 	end, 20)
 end

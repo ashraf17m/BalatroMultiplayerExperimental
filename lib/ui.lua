@@ -109,7 +109,7 @@ end
 
 function MP.UTILS.get_from_clipboard()
 	if G.F_LOCAL_CLIPBOARD then
-		return G.F_LOCAL_CLIPBOARD
+		return G.CLIPBOARD
 	else
 		return love.system.getClipboardText()
 	end

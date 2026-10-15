@@ -14,21 +14,8 @@ function PERSISTENCE.get_save_path()
 	return get_profile_prefix() .. COOP_SAVES_FILENAME
 end
 
-local function copy_sequence(source)
-	local result = {}
-	for index, value in ipairs(source or {}) do
-		result[index] = value
-	end
-	return result
-end
-
-local function copy_map(source)
-	local result = {}
-	for key, value in pairs(source or {}) do
-		result[key] = value
-	end
-	return result
-end
+local copy_sequence = MP.UTILS.copy_sequence
+local copy_map = MP.UTILS.copy_table_shallow
 
 local function normalize_save(save)
 	if type(save) ~= "table" or type(save.saveId) ~= "string" or save.saveId == "" then

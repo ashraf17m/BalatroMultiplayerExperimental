@@ -801,13 +801,7 @@ local function card_to_string(card)
 	return suit .. "-" .. rank .. "-" .. enhancement .. "-" .. edition .. "-" .. seal
 end
 
-local function copy_array(source)
-	local result = {}
-	for _, value in ipairs(source or {}) do
-		result[#result + 1] = value
-	end
-	return result
-end
+local copy_array = MP.UTILS.copy_sequence
 
 local function get_round_score_amount(score_key, fallback)
 	local round_scores = G and G.GAME and G.GAME.round_scores or nil
