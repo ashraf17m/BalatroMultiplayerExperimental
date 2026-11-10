@@ -126,6 +126,10 @@ function feature_action_runtime.spectator_action_stream(action_data, step_index)
 	return Client.queue_send(MP.FEATURE_WIRE.build_spectator_action_stream_payload(action_data, step_index))
 end
 
+function feature_action_runtime.match_replay_checkpoint(snapshot_data, step_index, position)
+	return Client.queue_send(MP.FEATURE_WIRE.build_match_replay_checkpoint_payload(snapshot_data, step_index, position))
+end
+
 function feature_action_runtime.spectator_watch_target(target_player_id)
 	return Client.queue_send(MP.FEATURE_WIRE.build_spectator_watch_target_payload(target_player_id))
 end
@@ -163,6 +167,7 @@ MP.ACTIONS.get_nemesis_deck = feature_action_runtime.get_nemesis_deck
 MP.ACTIONS.get_end_game_summary = feature_action_runtime.get_end_game_summary
 MP.ACTIONS.send_end_game_summary = feature_action_runtime.send_end_game_summary
 MP.ACTIONS.spectator_action_stream = feature_action_runtime.spectator_action_stream
+MP.ACTIONS.match_replay_checkpoint = feature_action_runtime.match_replay_checkpoint
 MP.ACTIONS.spectator_watch_target = feature_action_runtime.spectator_watch_target
 MP.ACTIONS.spectator_provide_snapshot = feature_action_runtime.spectator_provide_snapshot
 MP.ACTIONS.spectator_request_snapshot = feature_action_runtime.spectator_request_snapshot
@@ -418,7 +423,7 @@ end
 
 local function action_magnet()
 	local card = nil
-	for _, value in pairs((G and G.jokers and G.jokers.cards or nil) or {}) do
+	for _, value in ipairs((G and G.jokers and G.jokers.cards or nil) or {}) do
 		if not card or value.sell_cost > card.sell_cost then
 			card = value
 		end
@@ -426,13 +431,14 @@ local function action_magnet()
 
 	if card then
 		local candidates = {}
-		for _, value in pairs((G and G.jokers and G.jokers.cards or nil) or {}) do
+		for _, value in ipairs((G and G.jokers and G.jokers.cards or nil) or {}) do
 			if value.sell_cost == card.sell_cost then
 				table.insert(candidates, value)
 			end
 		end
 
-		local random_index = math.random(1, #candidates)
+		-- Keep the tie-break random, but reproducible from the run's RNG state.
+		local random_index = math.floor(pseudorandom("mp_magnet") * #candidates) + 1
 		local chosen_card = candidates[random_index]
 
 		local card_save = chosen_card:save()
@@ -576,7 +582,7 @@ end
 
 local function handle_buffered_team_sync(parsed_action, buffer_method_name, sync_owner)
 	if MP.RESUME and MP.RESUME[buffer_method_name] and MP.RESUME[buffer_method_name](parsed_action) then
-		return
+		return false
 	end
 
 	if sync_owner and sync_owner.handle_sync then
@@ -600,20 +606,20 @@ function feature_message_runtime.handle_modded_action(parsed_action)
 	end
 end
 
+local function route_shared_event(event_type, data, apply)
+	local router = MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.route_shared_event
+	if router then return router(event_type, data, apply) end
+	return apply()
+end
+
 function feature_message_runtime.handle_team_card_sync(parsed_action, envelope)
 	if type(parsed_action) == "table" and parsed_action.playerId == nil and type(envelope) == "table" then
 		parsed_action.playerId = envelope.playerId
 			or (envelope.payload and envelope.payload.playerId)
 	end
-	-- Spectating clients are not in the resume-buffer path. Buffering here
-	-- swallowed teammate card syncs and never applied them to the board.
-	if MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role) then
-		if MP.SYNC and MP.SYNC.TEAM_CARD and MP.SYNC.TEAM_CARD.handle_sync then
-			MP.SYNC.TEAM_CARD.handle_sync(parsed_action)
-		end
-		return
-	end
-	handle_buffered_team_sync(parsed_action, "buffer_runtime_team_card_sync", MP.SYNC and MP.SYNC.TEAM_CARD)
+	route_shared_event("TEAM_CARD_SYNC", parsed_action, function()
+		handle_buffered_team_sync(parsed_action, "buffer_runtime_team_card_sync", MP.SYNC and MP.SYNC.TEAM_CARD)
+	end)
 end
 
 function feature_message_runtime.handle_team_hand_level_sync(parsed_action, envelope)
@@ -621,7 +627,9 @@ function feature_message_runtime.handle_team_hand_level_sync(parsed_action, enve
 		parsed_action.playerId = envelope.playerId
 			or (envelope.payload and envelope.payload.playerId)
 	end
-	handle_buffered_team_sync(parsed_action, "buffer_runtime_team_hand_level_sync", MP.SYNC and MP.SYNC.TEAM_HAND_LEVEL)
+	route_shared_event("TEAM_HAND_LEVEL_SYNC", parsed_action, function()
+		handle_buffered_team_sync(parsed_action, "buffer_runtime_team_hand_level_sync", MP.SYNC and MP.SYNC.TEAM_HAND_LEVEL)
+	end)
 end
 
 feature_message_runtime.handle_sold_joker = action_sold_joker

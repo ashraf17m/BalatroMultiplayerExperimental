@@ -1,8 +1,8 @@
 return {
 	["username"] = "Guest",
 	["blind_col"] = 1,
-	["server_url"] = "acela.proxy.rlwy.net",
-	["server_port"] = 57239,
+	["server_url"] = "switchyard.proxy.rlwy.net",
+	["server_port"] = 44839,
 	["integrations"] = {
 		["Preview"] = true,
 	},

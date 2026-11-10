@@ -303,7 +303,34 @@ end
 
 ante_timer_runtime.restore_local_ante_timer_state = ante_timer_runtime.restore
 
-function ante_timer_runtime.handle_start_ante_timer(time, server_now, deadline_at, timer_generation)
+-- Replays keep the recorded clock value and running flags, but never create a
+-- wall-clock countdown. This also makes paused playback and seeking stable.
+function ante_timer_runtime.apply_recorded_state(data)
+	if not (MP.GAME and type(data) == "table") then
+		return false
+	end
+	if match_domain.apply_timer_state then
+		match_domain.apply_timer_state(data.time, data.timer_started)
+	else
+		MP.GAME.timer = normalize_ante_timer_time(data.time)
+		MP.GAME.timer_started = not not data.timer_started
+	end
+	MP.GAME.nemesis_timer_started = not not data.nemesis_timer_started
+	MP.GAME.timer_server_sync = nil
+	stop_local_ante_timer_runtime()
+	return true
+end
+
+function ante_timer_runtime.handle_start_ante_timer(time, server_now, deadline_at, timer_generation, skip_shared_route)
+	local router = MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.route_shared_event
+	if router and not skip_shared_route then
+		return router("START_ANTE_TIMER", {
+			time = time, serverNow = server_now, deadlineAt = deadline_at, timerGeneration = timer_generation,
+			local_timer = MP.timer_is_local and MP.timer_is_local() or false,
+		}, function()
+			ante_timer_runtime.handle_start_ante_timer(time, server_now, deadline_at, timer_generation, true)
+		end)
+	end
 	if
 		MP.RESUME
 		and MP.RESUME.buffer_runtime_start_ante_timer
@@ -320,7 +347,16 @@ function ante_timer_runtime.handle_start_ante_timer(time, server_now, deadline_a
 	ante_timer_runtime.start(time, server_now, deadline_at, timer_generation)
 end
 
-function ante_timer_runtime.handle_pause_ante_timer(time, server_now, deadline_at, timer_generation)
+function ante_timer_runtime.handle_pause_ante_timer(time, server_now, deadline_at, timer_generation, skip_shared_route)
+	local router = MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.route_shared_event
+	if router and not skip_shared_route then
+		return router("PAUSE_ANTE_TIMER", {
+			time = time, serverNow = server_now, deadlineAt = deadline_at, timerGeneration = timer_generation,
+			local_timer = MP.timer_is_local and MP.timer_is_local() or false,
+		}, function()
+			ante_timer_runtime.handle_pause_ante_timer(time, server_now, deadline_at, timer_generation, true)
+		end)
+	end
 	if
 		MP.RESUME
 		and MP.RESUME.buffer_runtime_pause_ante_timer

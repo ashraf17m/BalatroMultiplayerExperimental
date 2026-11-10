@@ -3,7 +3,6 @@ MP.UI = MP.UI or {}
 
 local local_timer_runtime = MP.LOCAL_TIMER_RUNTIME
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
-local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
 local trace_runtime_event = (MP.UTILS and MP.UTILS.trace_runtime_event) or function() end
 
 local ANIMATION_BUDGET_CAPACITY = 40

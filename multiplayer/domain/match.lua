@@ -479,8 +479,8 @@ function MATCH_DOMAIN.apply_enemy_info(enemy_info, self_player_id, state)
 	end
 
 	enemy.hands = hands_left
-	enemy.skips = skips
-	enemy.lives = lives
+	enemy.skips = skips or enemy.skips
+	enemy.lives = lives or enemy.lives
 	enemy.synced_score = score
 	enemy.score_text = score_value
 	enemy.team_lives = shared_team_lives or lives or enemy.team_lives
@@ -502,7 +502,7 @@ function MATCH_DOMAIN.apply_enemy_info(enemy_info, self_player_id, state)
 		skip_delta = skip_delta,
 		previous_lives = previous_lives,
 		server_previous_lives = tonumber(server_previous_lives),
-		life_lost = previous_lives > lives,
+		life_lost = lives ~= nil and previous_lives ~= nil and previous_lives > lives,
 		life_loss_reason = life_loss_reason,
 		highest_score_updated = highest_score_updated,
 		local_team_lives_updated = local_team_lives_updated,
@@ -777,11 +777,6 @@ function MATCH_DOMAIN.queue_next_blind_context(context, state)
 	return state
 end
 
-function MATCH_DOMAIN.clear_next_blind_context(state)
-	state = state or MATCH_DOMAIN.ensure_state()
-	return state
-end
-
 function MATCH_DOMAIN.set_location(location, state)
 	state = state or MATCH_DOMAIN.ensure_state()
 	if state.location == location then
@@ -1028,6 +1023,108 @@ function MATCH_DOMAIN.apply_saved_state(saved_state, state)
 		state.enemies[player_id] = INTERNAL.restore_saved_enemy_state(enemy_data)
 	end
 
+	return state
+end
+
+-- Replay checkpoints need the same authoritative multiplayer state as a
+-- reconnect, including every participant who contributes to a shared score.
+local REPLAY_NUMBER_FIELDS = {
+	"lives", "team_lives", "loaded_ante", "comeback_bonus", "furthest_blind",
+	"timer", "timer_skip_count_for_ante", "timer_runtime_generation",
+	"spent_total", "spent_before_shop", "pincher_index", "asteroids", "pizza_discards",
+}
+local REPLAY_BOOLEAN_FIELDS = {
+	"processed_round_done", "loading_blinds", "force_zero_round_score",
+	"comeback_bonus_given", "comeback_eval_pending", "end_pvp", "end_coop_blind",
+	"end_coop_lost", "duel_bye_waiting", "prevent_eval", "round_failed",
+	"round_ended", "round_loss_processed", "duplicate_end", "coop_deck_out_waiting",
+	"coop_deck_out_resolved", "timer_started", "nemesis_timer_started", "timer_consumed",
+	"timer_locked_for_ante", "wait_for_enemys_furthest_blind", "disable_live_and_timer_hud",
+	"pincher_unlock", "pvp_reached", "pvp_reached_first", "won",
+}
+local REPLAY_TEXT_FIELDS = {
+	"location", "score_text", "ante_key", "real_money", "misprint_display",
+	"ready_blind_kind", "skip_ready_blind_row", "duel_blind_role", "end_game_result",
+	"coop_blind_target_chips", "coop_blind_server_target_chips",
+}
+
+local function replay_int(value)
+	if MP.INSANE_INT and MP.INSANE_INT.to_string then
+		return MP.INSANE_INT.to_string(value or MP.INSANE_INT.empty())
+	end
+	return tostring(value or "0")
+end
+
+function MATCH_DOMAIN.capture_replay_state()
+	local state = MATCH_DOMAIN.ensure_state()
+	local saved = { enemies = {}, antes_keyed = INTERNAL.copy_table_shallow(state.antes_keyed) }
+	for _, key in ipairs(REPLAY_NUMBER_FIELDS) do
+		saved[key] = tonumber(state[key])
+	end
+	for _, key in ipairs(REPLAY_BOOLEAN_FIELDS) do
+		saved[key] = not not state[key]
+	end
+	for _, key in ipairs(REPLAY_TEXT_FIELDS) do
+		if state[key] ~= nil then saved[key] = tostring(state[key]) end
+	end
+	saved.highest_score = replay_int(state.highest_score)
+	for player_id, enemy in pairs(state.enemies or {}) do
+		saved.enemies[tostring(player_id)] = {
+			username = enemy.username, score = replay_int(enemy.score),
+			synced_score = replay_int(enemy.synced_score or enemy.score),
+			score_text = tostring(enemy.score_text or "0"), hands = tonumber(enemy.hands),
+			location = enemy.location, raw_location = enemy.raw_location,
+			is_disconnected = not not enemy.is_disconnected, skips = tonumber(enemy.skips),
+			lives = tonumber(enemy.lives), team_lives = tonumber(enemy.team_lives),
+			sells = tonumber(enemy.sells), sells_per_ante = INTERNAL.copy_table_shallow(enemy.sells_per_ante),
+			spent_in_shop = INTERNAL.copy_sequence(enemy.spent_in_shop),
+			highest_score = replay_int(enemy.highest_score or enemy.score),
+			team = enemy.team, in_match = enemy.in_match ~= false,
+		}
+	end
+	return saved
+end
+
+function MATCH_DOMAIN.capture_replay_lobby()
+	local lobby = MP.LOBBY or {}
+	local players = {}
+	for _, player in ipairs(lobby.players or {}) do
+		players[#players + 1] = {
+			id = tostring(player.id), username = player.username, team = player.team,
+			nemesis_player_id = player.nemesis_player_id, is_in_match = player.is_in_match ~= false,
+			is_disconnected = not not player.is_disconnected,
+			is_spectator = not not (player.is_spectator or player.role == "spectator"),
+		}
+	end
+	return {
+		viewpoint_player_id = G and G.MP_ID and tostring(G.MP_ID) or nil,
+		lobby_type = lobby.lobby_type, config = INTERNAL.copy_table_shallow(lobby.config),
+		players = players, is_host = not not lobby.is_host, match_in_progress = true,
+	}
+end
+
+function MATCH_DOMAIN.apply_replay_lobby(saved)
+	if not (MP.LOBBY and type(saved) == "table") then return false end
+	MP.LOBBY.lobby_type = saved.lobby_type or MP.LOBBY.lobby_type
+	if type(saved.config) == "table" then MP.LOBBY.config = INTERNAL.copy_table_shallow(saved.config) end
+	if type(saved.players) == "table" then MP.LOBBY.players = INTERNAL.copy_sequence(saved.players) end
+	MP.LOBBY.is_host = not not saved.is_host
+	MP.LOBBY.match_in_progress = saved.match_in_progress ~= false
+	return true
+end
+
+function MATCH_DOMAIN.apply_replay_state(saved)
+	if type(saved) ~= "table" then return false end
+	local state = MATCH_DOMAIN.apply_saved_state(saved)
+	for _, key in ipairs(REPLAY_BOOLEAN_FIELDS) do state[key] = not not saved[key] end
+	for _, key in ipairs(REPLAY_TEXT_FIELDS) do
+		if saved[key] ~= nil then state[key] = saved[key] end
+	end
+	state.timer_server_sync = nil
+	state.timer_runtime_active = false
+	state.live_team_local_score_cache = nil
+	state.coop_display_score = nil
+	MATCH_DOMAIN.stop_timer_runtime(state)
 	return state
 end
 

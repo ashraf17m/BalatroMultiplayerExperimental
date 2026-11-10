@@ -19,7 +19,7 @@ local function get_mod_data()
 	return mod_table
 end
 
-local encrypt_ID, sum_numbers_in_table
+local encrypt_ID
 
 function MP:generate_hash()
 	local mod_data = get_mod_data()
@@ -187,10 +187,6 @@ encrypt_ID = function()
 	-- The server and connecting clients parse "encryptID=<number>" from MP.MOD_STRING,
 	-- but no matchmaking filtering or validation is performed on this value.
 	return 1
-end
-
-sum_numbers_in_table = function(t)
-	return 0
 end
 
 MP.UTILS.encrypt_ID = encrypt_ID

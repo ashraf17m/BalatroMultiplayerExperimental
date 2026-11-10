@@ -338,14 +338,7 @@ function view_model.should_show_custom_winners_controls()
 end
 
 local function send_party_options_update(options)
-	if view_model.send_party_options_update then
-		return view_model.send_party_options_update(options)
-	end
-	if view_model.send_lobby_options then
-		view_model.send_lobby_options(options)
-		return true
-	end
-	return false
+	return view_model.send_party_options_update(options)
 end
 
 local function reset_custom_winners_input_state()
@@ -1517,21 +1510,17 @@ local function get_cycle_next_value(spec, args)
 	return next_value
 end
 
-local function send_group_options_update(options)
+function view_model.send_lobby_options(options)
+	MP.ACTIONS.lobby_options(options)
+end
+
+function view_model.send_party_options_update(options)
 	if MP.is_lobby_match_in_progress and MP.is_lobby_match_in_progress() then
 		return false
 	end
 
 	view_model.send_lobby_options(options)
 	return true
-end
-
-function view_model.send_lobby_options(options)
-	MP.ACTIONS.lobby_options(options)
-end
-
-function view_model.send_party_options_update(options)
-	return send_group_options_update(options)
 end
 
 function view_model.send_lobby_option_update(option_key, option_value)
@@ -1615,7 +1604,7 @@ local function flush_custom_winners_slider_change()
 	MP.UI.CUSTOM_WINNERS_SLIDER_LAST_SENT = winner_count
 	MP.UI.CUSTOM_WINNERS_SLIDER_PERCENT_LAST_SENT = winner_percent
 
-	return send_group_options_update({
+	return view_model.send_party_options_update({
 		pvp_custom_winners = winner_count,
 		pvp_custom_winners_percent = winner_percent,
 	})
@@ -2177,13 +2166,13 @@ function MP.UI.refresh_lobby_options_tab(options)
 	if not (G.OVERLAY_MENU and G.OVERLAY_MENU:get_UIE_by_ID("lobby_options_overlay")) then
 		return false
 	end
+	local synced = false
 	if options and (options.all_boss_blinds ~= nil or options.modifier_layers ~= nil) and not (MP.LOBBY and MP.LOBBY.is_host) then
 		if refresh_lobby_options_tab_in_place then
 			refresh_lobby_options_tab_in_place()
 			synced = true
 		end
 	end
-	local synced = false
 	if refresh_seed_options_in_place(options) then
 		synced = true
 	end

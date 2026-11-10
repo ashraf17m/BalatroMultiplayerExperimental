@@ -3,9 +3,6 @@ MP.NETWORKING_INTERNAL = MP.NETWORKING_INTERNAL or {}
 MP.LOBBY_PLAYER_SNAPSHOT = MP.LOBBY_PLAYER_SNAPSHOT or {}
 
 local lobby_runtime = {}
-local lobby_action_runtime = {}
-local lobby_message_runtime = {}
-local lobby_player_snapshot = MP.LOBBY_PLAYER_SNAPSHOT
 
 -- ============================================================================
 -- 1. Lobby Player Snapshot & Payload Normalization (from lobby_player_snapshot.lua)
@@ -90,7 +87,7 @@ local function get_player_identity(player_payload)
 		username = "Guest"
 	end
 
-	local blind_col = 1
+	local blind_col
 	if MP.UTILS and MP.UTILS.clamp_blind_col then
 		blind_col = MP.UTILS.clamp_blind_col(player_payload.blindCol)
 	else

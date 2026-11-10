@@ -772,7 +772,6 @@ local decode_snapshot_data = team_card_sync.decode_snapshot_data
 local apply_snapshot_to_card = team_card_sync.apply_snapshot_to_card
 local get_card_snapshot = team_card_sync.get_card_snapshot
 local snapshot_to_center_key = team_card_sync.snapshot_to_center_key
-local snapshot_to_base_key = team_card_sync.snapshot_to_base_key
 local assign_card_id = team_card_sync.assign_card_id
 local mark_card_ready_for_team_sync = team_card_sync.mark_card_ready_for_team_sync
 local ensure_card_base_runtime = team_card_sync.ensure_card_base_runtime
@@ -793,9 +792,6 @@ local function is_team_card_sync_active()
 		and not (MP.GAME and MP.GAME.won)
 end
 
-local function trace_team_card_sync() end
-local function trace_team_card() end
-
 local function apply_remote_change(fn)
 	is_applying_remote_change = true
 	local ok, err = pcall(fn)
@@ -806,9 +802,7 @@ local function apply_remote_change(fn)
 	return ok
 end
 
-function team_card_sync.is_sync_active()
-	return is_team_card_sync_active()
-end
+team_card_sync.is_sync_active = is_team_card_sync_active
 
 function team_card_sync.can_relay_changes()
 	return not is_applying_remote_change and is_team_card_sync_active()
@@ -818,38 +812,12 @@ function team_card_sync.is_applying_remote_change()
 	return is_applying_remote_change
 end
 
-local function spec_team_log() end
-
 local function is_spectating_board()
 	return not not (MP.SPECTATOR and MP.SPECTATOR.is_spectating)
 end
 
-local function relay_teammate_sync_into_action_stream(data)
-	-- Spectators of this player only see recorded actions. A teammate's
-	-- Strength never becomes a local USE_CARD, so it must be streamed here
-	-- or the spectator board never changes. Server fan-out to spectators is
-	-- a separate path and has not been reaching this client.
-	if is_spectating_board() then
-		return
-	end
-	if not (MP.RECORDER and MP.RECORDER.record_action) then
-		return
-	end
-	local source = data and (data.playerId or data.sourcePlayerId)
-	if source == nil or tostring(source) == "SERVER" then
-		return
-	end
-	local self_id = (G and G.MP_ID or nil)
-	if self_id and tostring(source) == tostring(self_id) then
-		return
-	end
-	MP.RECORDER.record_action("TEAM_CARD_SYNC", {
-		cardKey = data.cardKey,
-		actionType = data.actionType,
-		cardData = data.cardData,
-		sourcePlayerId = tostring(source),
-	})
-end
+-- Shared card events are recorded at the network boundary, before this service
+-- applies them. Recording here as well duplicated the event on the server.
 
 local function spectator_should_ignore_source(data)
 	local spec = MP.SPECTATOR
@@ -1035,19 +1003,10 @@ function team_card_sync.sync(card)
 end
 
 function team_card_sync.sync_new_card(card)
-	trace_team_card(card, "sync_new_start")
 	if not team_card_sync.can_relay_changes() then
-		trace_team_card_sync("sync_new_blocked", {
-			reason = "cannot_relay",
-			active = is_team_card_sync_active(),
-			applying_remote = is_applying_remote_change,
-			suspended = not not MP.TEAM_CARD_SUSPENDED,
-			initializing = not not MP.TEAM_CARD_INITIALIZING,
-		})
 		return false
 	end
 	if not is_new_unsynced_team_card(card) then
-		trace_team_card(card, "sync_new_blocked", { reason = "not_unsynced_real_card" })
 		return false
 	end
 
@@ -1055,13 +1014,11 @@ function team_card_sync.sync_new_card(card)
 	clear_shared_initial_id_from_new_card(card)
 	assign_card_id(card)
 	if not is_relayable_new_team_card(card) then
-		trace_team_card(card, "sync_new_blocked", { reason = "not_relayable_after_id" })
 		return false
 	end
 
-	local encoded, compare_encoded, snapshot_reason = build_snapshot_data(card, true)
+	local encoded, compare_encoded = build_snapshot_data(card, true)
 	if not encoded then
-		trace_team_card(card, "sync_new_blocked", { reason = snapshot_reason or "snapshot_failed" })
 		return false
 	end
 
@@ -1071,20 +1028,11 @@ function team_card_sync.sync_new_card(card)
 		card_data = encoded,
 	}
 	if not team_card_sync.relay_payload(payload) then
-		trace_team_card(card, "sync_new_blocked", {
-			reason = "relay_payload_failed",
-			encoded_bytes = #encoded,
-		})
 		return false
 	end
 
 	mark_card_ready_for_team_sync(card)
 	card.mp_last_sync_raw = compare_encoded
-	trace_team_card_sync("sync_new_sent", {
-		card_id = tostring(card.mp_card_id),
-		playing_card = card.playing_card or "nil",
-		encoded_bytes = #encoded,
-	})
 	return true
 end
 
@@ -1105,24 +1053,14 @@ end
 local function create_remote_team_card_target(card_id, snapshot)
 	local key = team_card_sync.snapshot_to_base_key(snapshot)
 	if not key then
-		trace_team_card_sync("remote_create_blocked", {
-			card_id = tostring(card_id or "nil"),
-			reason = "missing_base_key",
-		})
 		return nil
 	end
 
-	trace_team_card_sync("remote_create_start", {
-		card_id = tostring(card_id or "nil"),
-		base_key = tostring(key),
-		center_key = tostring(snapshot_to_center_key(snapshot)),
-	})
 	local target = BALATRO.create_playing_card({
 		front = (G and G.P_CARDS and G.P_CARDS[key] or nil),
 		center = (G and G.P_CENTERS and G.P_CENTERS[snapshot_to_center_key(snapshot)] or nil) or (G and G.P_CENTERS and G.P_CENTERS["c_base"] or nil),
 	}, (G and G.deck or nil))
 	mark_card_ready_for_team_sync(target, card_id)
-	trace_team_card(target, "remote_create_complete")
 	return target
 end
 
@@ -1158,12 +1096,7 @@ local function apply_remote_team_card_removal_now(card_id, options)
 end
 
 local function apply_remote_team_card_snapshot_now(card_id, snapshot)
-	trace_team_card_sync("remote_snapshot_apply_start", {
-		card_id = tostring(card_id or "nil"),
-		target_exists = not not get_card_by_id(card_id),
-	})
 	local target = get_card_by_id(card_id)
-	local existed = target ~= nil
 	if not target then
 		target = create_remote_team_card_target(card_id, snapshot)
 	end
@@ -1171,27 +1104,13 @@ local function apply_remote_team_card_snapshot_now(card_id, snapshot)
 		local already_matches, compare_data = card_already_matches_snapshot(target, snapshot)
 		if already_matches then
 			target.mp_last_sync_raw = compare_data
-			spec_team_log("SAME", tostring(card_id))
-			trace_team_card_sync("remote_snapshot_apply_skipped", {
-				card_id = tostring(card_id or "nil"),
-				reason = "already_matches",
-			})
 			return true
 		end
 
 		apply_snapshot_to_card(target, snapshot)
-		spec_team_log(existed and "APPLY" or "CREATE", tostring(card_id))
-		trace_team_card(target, "remote_snapshot_applied")
 		return true
 	end
 
-	spec_team_log("FAIL", tostring(card_id))
-
-	trace_team_card_sync("remote_snapshot_apply_blocked", {
-		card_id = tostring(card_id or "nil"),
-		reason = "missing_target_or_runtime",
-		target_exists = not not target,
-	})
 	return false
 end
 
@@ -1327,23 +1246,10 @@ end
 
 function team_card_sync.handle_sync(data)
 	if spectator_should_ignore_source(data) then
-		spec_team_log("SKIP_A", string.format("%s %s", tostring(data and data.actionType), tostring(data and data.cardKey)))
-		trace_team_card_sync("remote_sync_ignored", {
-			card_id = data and tostring(data.cardKey or "nil") or "nil",
-			reason = "spectated_target_uses_action_stream",
-		})
 		return
 	end
 
-	relay_teammate_sync_into_action_stream(data)
-
-	trace_team_card_sync("remote_sync_received", {
-		card_id = data and tostring(data.cardKey or "nil") or "nil",
-		action_type = data and tostring(data.actionType or "nil") or "nil",
-		active = is_team_card_sync_active(),
-		card_data_bytes = data and type(data.cardData) == "string" and #data.cardData or 0,
-	})
-	if not (data and data.cardKey) then return end
+	if not (data and data.cardKey) then return false end
 	local id = data.cardKey
 
 	if data.actionType == "removed" then
@@ -1354,20 +1260,11 @@ function team_card_sync.handle_sync(data)
 		})
 	end
 	if is_removed_card_id(id) then
-		trace_team_card_sync("remote_sync_ignored", {
-			card_id = tostring(id),
-			reason = "removed_card_id",
-		})
 		return
 	end
 
 	local snapshot = decode_snapshot_data(data.cardData)
 	if not snapshot then
-		trace_team_card_sync("remote_sync_ignored", {
-			card_id = tostring(id),
-			reason = "decode_failed",
-			card_data_bytes = type(data.cardData) == "string" and #data.cardData or 0,
-		})
 		return
 	end
 
@@ -1434,20 +1331,8 @@ end
 local pending_queue = create_change_queue()
 local startup_queue = create_change_queue()
 
-local function is_team_card_sync_active()
-	return team_card_sync.is_sync_active and team_card_sync.is_sync_active()
-end
-
 local function is_multiplayer_match_active()
 	return MP.is_lobby_match_in_progress and MP.is_lobby_match_in_progress()
-end
-
-local function apply_remote_team_card_changes_now(changes, options)
-	if team_card_sync.apply_remote_changes_now then
-		return team_card_sync.apply_remote_changes_now(changes, options)
-	end
-
-	return 0
 end
 
 local function is_local_hand_resolution_active()
@@ -1497,13 +1382,7 @@ local function schedule_startup_remote_flush()
 	})
 end
 
-local function queue_played_hand_remote_change_animation(changes, on_complete)
-	if team_card_sync.queue_played_hand_remote_change_animation then
-		return team_card_sync.queue_played_hand_remote_change_animation(changes, on_complete)
-	end
-
-	return false
-end
+local queue_played_hand_remote_change_animation
 
 function team_card_sync.has_pending_remote_changes()
 	return pending_queue.has_changes()
@@ -1606,18 +1485,6 @@ end
 -- ============================================================================
 local get_card_by_id = team_card_sync.get_card_by_id
 
-local function apply_remote_team_card_changes_now(changes, options)
-	if team_card_sync.apply_remote_changes_now then
-		return team_card_sync.apply_remote_changes_now(changes, options)
-	end
-
-	return 0
-end
-
-local function is_card_in_play_area(card)
-	return team_card_sync.is_card_in_play_area and team_card_sync.is_card_in_play_area(card)
-end
-
 local function is_live_card(card)
 	return card and not (card.removed or card.destroyed or card.shattered or card.dissolve)
 end
@@ -1711,7 +1578,7 @@ local function queue_animation_complete(on_complete)
 	})
 end
 
-function team_card_sync.queue_played_hand_remote_change_animation(changes, on_complete)
+queue_played_hand_remote_change_animation = function(changes, on_complete)
 	if not BALATRO.queue_event then
 		return false
 	end
@@ -1742,6 +1609,8 @@ function team_card_sync.queue_played_hand_remote_change_animation(changes, on_co
 	queue_animation_complete(on_complete)
 	return true
 end
+
+team_card_sync.queue_played_hand_remote_change_animation = queue_played_hand_remote_change_animation
 
 -- ============================================================================
 -- 6. Team Card Restore & Run Setup (from team_card_sync_restore.lua)

@@ -35,7 +35,10 @@ local function call_mp_action(action_name, ...)
 end
 
 function content_runtime.has_active_lobby()
-	return not not (MP and MP.LOBBY and MP.LOBBY.code)
+	if MP and MP.LOBBY and MP.LOBBY.code then return true end
+	-- Offline replay restores the recorded lobby config (apply_replay_lobby) without a
+	-- network code; mp_include must still honor it or the MP jokers vanish from the pool.
+	return not not (MP and MP.REPLAY and MP.REPLAY.is_playing and MP.LOBBY and MP.LOBBY.config)
 end
 
 function content_runtime.always_unlocked()

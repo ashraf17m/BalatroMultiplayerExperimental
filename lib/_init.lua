@@ -11,11 +11,7 @@ function MP.UTILS.normalize_score_text(value)
 	end
 
 	local to_big_fn = to_big or function(v) return v end
-	local score_text = tostring(to_big_fn(value or 0))
-	if string.match(score_text, "[eE]") == nil and string.match(score_text, "[.]") then
-		score_text = string.sub(string.gsub(score_text, "%.", ","), 1, -3)
-	end
-	return string.gsub(score_text, ",", "")
+	return string.gsub(tostring(to_big_fn(value or 0)), ",", "")
 end
 
 function MP.UTILS.copy_table_shallow(source)
@@ -26,7 +22,6 @@ function MP.UTILS.copy_table_shallow(source)
 	return result
 end
 MP.UTILS.copy_shallow = MP.UTILS.copy_table_shallow
-MP.UTILS.copy_map = MP.UTILS.copy_table_shallow
 
 function MP.UTILS.copy_sequence(source)
 	local result = {}
@@ -35,7 +30,6 @@ function MP.UTILS.copy_sequence(source)
 	end
 	return result
 end
-MP.UTILS.copy_array = MP.UTILS.copy_sequence
 
 local RUNTIME_TRACE_LOG_FILE = "mp_runtime_trace.log"
 local MAX_RUNTIME_TRACE_LOG_BYTES = 2 * 1024 * 1024
@@ -117,6 +111,17 @@ function MP.UTILS.trace_runtime_event(event, fields)
 		emitted = emitted or ok == true
 	end
 	return emitted
+end
+
+-- Gameplay diagnostics are supplied by testing_tools. Production modules call
+-- this boundary, but no logger, file, or MP.TESTING state exists without them.
+function MP.UTILS.trace_gameplay(feature, event, fields)
+	local testing = MP.TESTING
+	if type(testing) ~= "table" or type(testing.log_gameplay) ~= "function" then
+		return false
+	end
+	local ok, emitted = pcall(testing.log_gameplay, feature, event, fields)
+	return ok and emitted ~= false
 end
 
 MP.UTILS.build_traceback = (MP.BOOTSTRAP_INTERNAL and MP.BOOTSTRAP_INTERNAL.build_traceback) or function(err)

@@ -82,6 +82,20 @@ function MP.is_all_boss_normal_scaling_enabled()
 			or not not (G and G.GAME and G.GAME.modifiers and G.GAME.modifiers.all_boss_normal_scaling))
 end
 
+function MP.get_all_boss_normal_scaling_mult(mult, blind_row)
+	if not (MP.is_all_boss_normal_scaling_enabled and MP.is_all_boss_normal_scaling_enabled()) then
+		return mult
+	end
+
+	if blind_row == "Small" then
+		return mult / 2
+	elseif blind_row == "Big" then
+		return 1.5 * (mult / 2)
+	end
+
+	return mult
+end
+
 function MP.is_all_boss_normal_rewards_enabled()
 	return MP.is_all_boss_blinds_enabled()
 		and ((MP.has_modifier and MP.has_modifier("all_boss_normal_rewards"))

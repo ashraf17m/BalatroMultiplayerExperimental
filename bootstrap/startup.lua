@@ -194,6 +194,7 @@ local TESTING_TOOL_FILES = {
 	"testing_tools/decks/testing_2_deck.lua",
 	"testing_tools/decks/erratic_15.lua",
 	"testing_tools/notice.lua",
+	"testing_tools/gameplay_diagnostics.lua",
 	"testing_tools/fkey_utilities.lua",
 	"testing_tools/speed_lab.lua",
 	"testing_tools/perf_monitor.lua",
@@ -208,6 +209,7 @@ local TESTING_TOOL_FILES = {
 	"testing_tools/ui_mover_hotkey.lua",
 	"testing_tools/spectator_debugger_hotkey.lua",
 	"testing_tools/hud_align_probe.lua",
+	"testing_tools/state_verifier.lua",
 	"testing_tools/rng_tracer.lua",
 	"testing_tools/font_inspector.lua",
 }
@@ -261,6 +263,17 @@ local finalize_network_dispatch_routes = function()
 	end
 
 	MP.NETWORKING_INTERNAL.rebuild_action_routes()
+	-- Phase A is read-only: report contract defects and known coverage gaps,
+	-- but never prevent the existing mod from starting because of an audit.
+	local contract = MP.REPLAY_CONTRACT
+	if contract and contract.audit_runtime then
+		local ok, report = pcall(contract.audit_runtime, MP.NETWORKING_INTERNAL)
+		if ok and contract.report_runtime_audit then
+			contract.report_runtime_audit(report)
+		elseif not ok then
+			sendWarnMessage("Replay contract audit failed: " .. tostring(report), "REPLAY_CONTRACT")
+		end
+	end
 	return true
 end
 

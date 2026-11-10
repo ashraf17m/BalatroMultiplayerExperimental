@@ -29,7 +29,11 @@ pattern = '''-- context.end_of_round calculations'''
 position = 'before'
 payload = '''
 if MP.is_mp_or_ghost and MP.is_mp_or_ghost() then
-	game_over = false
+	if MP.REPLAY and MP.REPLAY.is_playing and MP.replay_end_round_game_over then
+		game_over = MP.replay_end_round_game_over()
+	else
+		game_over = false
+	end
 end
 '''
 match_indent = true

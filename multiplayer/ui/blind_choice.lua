@@ -110,13 +110,7 @@ end
 local function build_blind_amount(blind_choice_config, type, is_pvp_blind)
 	local blind_ante = (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets["blind_ante"] or nil)
 	local mult = (blind_choice_config and blind_choice_config.mult) or 1
-	if MP.is_all_boss_normal_scaling_enabled and MP.is_all_boss_normal_scaling_enabled() then
-		if type == "Small" then
-			mult = 1.0 * (mult / 2.0)
-		elseif type == "Big" then
-			mult = 1.5 * (mult / 2.0)
-		end
-	end
+	mult = MP.get_all_boss_normal_scaling_mult(mult, type)
 	local base_blind_amt = BALATRO.get_blind_amount(blind_ante)
 		* mult
 	local local_blind_target_scale = get_current_blind_target_scale()
@@ -132,7 +126,7 @@ local function build_blind_amount(blind_choice_config, type, is_pvp_blind)
 	end
 
 	if MP.is_coop_run and MP.is_coop_run() and MP.scale_coop_blind_amount then
-		blind_amt = MP.scale_coop_blind_amount(blind_amt, blind_ante, blind_choice_config.mult)
+		blind_amt = MP.scale_coop_blind_amount(blind_amt, blind_ante, mult)
 	end
 
 	return blind_amt

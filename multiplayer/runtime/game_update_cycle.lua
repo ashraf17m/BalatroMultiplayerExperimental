@@ -108,6 +108,7 @@ function UPDATE_CYCLE.unregister_after(key)
 end
 
 function UPDATE_CYCLE.run_before(ctx)
+	UPDATE_CYCLE.frame = (UPDATE_CYCLE.frame or 0) + 1
 	run_steps(UPDATE_CYCLE.before_steps, "before", ctx)
 end
 

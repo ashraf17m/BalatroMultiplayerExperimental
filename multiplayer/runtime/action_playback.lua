@@ -1616,6 +1616,29 @@ function SPECTATOR.perform_skip_blind(data)
 	return false
 end
 
+-- Offline, verify each slot still holds the recorded card so hand-order divergence fails loudly.
+local function highlight_recorded_cards(data)
+	G.hand:unhighlight_all()
+	local offline = MP.REPLAY and MP.REPLAY.is_playing
+	local keys = data and data.card_keys
+	local highlighted_any = false
+	for i, idx in ipairs((data and data.cards) or {}) do
+		local card = G.hand.cards[idx]
+		if card then
+			if offline and keys and keys[i] ~= nil then
+				local actual = card.base and card.base.suit and card.base.id
+					and (card.base.suit .. card.base.id)
+				if actual ~= keys[i] then
+					return false
+				end
+			end
+			G.hand:add_to_highlighted(card)
+			highlighted_any = true
+		end
+	end
+	return highlighted_any
+end
+
 function SPECTATOR.perform_play_hand(data)
 	local cards_idx = {}
 	if type(data) == "table" and type(data.cards) == "table" then
@@ -1634,6 +1657,10 @@ function SPECTATOR.perform_play_hand(data)
 		return false
 	end
 	if G.play and G.play.cards and #G.play.cards > 0 then
+		-- Offline, cards lingering in G.play mean the prior hand never settled — fail, don't wipe.
+		if MP.REPLAY and MP.REPLAY.is_playing then
+			return false
+		end
 		wipe_card_area(G.play)
 	end
 	if G.STATE ~= G.STATES.SELECTING_HAND then
@@ -1643,15 +1670,7 @@ function SPECTATOR.perform_play_hand(data)
 		return false
 	end
 
-	G.hand:unhighlight_all()
-	local highlighted_any = false
-	for _, idx in ipairs((data and data.cards) or {}) do
-		local card = G.hand.cards[idx]
-		if card then
-			G.hand:add_to_highlighted(card)
-			highlighted_any = true
-		end
-	end
+	local highlighted_any = highlight_recorded_cards(data)
 
 	if not highlighted_any or not (G.hand.highlighted and #G.hand.highlighted > 0) then
 		if MP.TESTING and MP.TESTING.log_spectator then
@@ -1695,15 +1714,7 @@ function SPECTATOR.perform_discard(data)
 		return false
 	end
 
-	G.hand:unhighlight_all()
-	local highlighted_any = false
-	for _, idx in ipairs((data and data.cards) or {}) do
-		local card = G.hand.cards[idx]
-		if card then
-			G.hand:add_to_highlighted(card)
-			highlighted_any = true
-		end
-	end
+	local highlighted_any = highlight_recorded_cards(data)
 
 	if not highlighted_any or not (G.hand.highlighted and #G.hand.highlighted > 0) then
 		if MP.TESTING and MP.TESTING.log_spectator then
@@ -1898,8 +1909,10 @@ local function find_card_in_area(area, index, card_key)
 		end
 	end
 
-	-- 3. Pure deterministic fallback: buy/use what simulation put in that slot
-	if card then
+	-- 3. Pure deterministic fallback: buy/use what simulation put in that slot.
+	-- Offline replay has no catch-up snapshot, so a key mismatch is a permanent
+	-- divergence — fail rather than substitute the wrong card.
+	if card and not (MP.REPLAY and MP.REPLAY.is_playing) then
 		return card
 	end
 
@@ -1983,16 +1996,59 @@ local function prepare_consumeable_use(card, data)
 	return true
 end
 
+-- One-shot replay diagnostic: a buy that blocks at a stable shop means the
+-- re-simulated board diverged from the recording. Capture the exact guard and
+-- the real shop/money once per step so the divergence is visible in the log.
+local buy_block_logged = {}
+local function trace_buy_block(data, area, reason, card)
+	if not (MP.REPLAY and MP.REPLAY.is_playing) then return end
+	if not (MP.UTILS and MP.UTILS.trace_gameplay) then return end
+	local step = (tonumber(SPECTATOR.current_step) or 0) + 1
+	if buy_block_logged[step] then return end
+	buy_block_logged[step] = true
+	local cards = {}
+	for i, c in ipairs((area and area.cards) or {}) do
+		cards[i] = tostring(card_center_key(c)) .. ":$" .. tostring(c and c.cost)
+	end
+	MP.UTILS.trace_gameplay("replay", "buy_blocked", {
+		step = step, reason = reason,
+		area = (data and data.area) or "shop_jokers",
+		want_index = data and data.index, want_key = data and data.card_key,
+		found_key = card and card_center_key(card), found_cost = card and card.cost,
+		dollars = G.GAME and G.GAME.dollars, bankrupt_at = G.GAME and G.GAME.bankrupt_at,
+		count = #((area and area.cards) or {}), cards = table.concat(cards, ","),
+		level = "error",
+	})
+end
+
+-- Offline, mirror vanilla's UI affordability gate so money divergence surfaces instead of compounding.
+local function purchase_unaffordable(card)
+	if not (MP.REPLAY and MP.REPLAY.is_playing) then
+		return false
+	end
+	local cost = card and card.cost
+	if not cost or cost <= 0 then
+		return false
+	end
+	return cost > (G.GAME.dollars - G.GAME.bankrupt_at)
+end
+
 function SPECTATOR.perform_buy_card(data)
 	if not (G and G.GAME) then return false end
 	local area_name = (data and data.area) or "shop_jokers"
 	local area = get_card_area_by_name(area_name)
 	if not (area and area.cards and #area.cards > 0) then
+		trace_buy_block(data, area, "empty_area")
 		return false
 	end
 
 	local card = find_card_in_area(area, data and data.index, data and data.card_key)
 	if not card then
+		trace_buy_block(data, area, "card_not_found")
+		return false
+	end
+	if purchase_unaffordable(card) then
+		trace_buy_block(data, area, "unaffordable", card)
 		return false
 	end
 
@@ -2012,11 +2068,17 @@ function SPECTATOR.perform_buy_and_use(data)
 	local area_name = (data and data.area) or "shop_jokers"
 	local area = get_card_area_by_name(area_name)
 	if not (area and area.cards and #area.cards > 0) then
+		trace_buy_block(data, area, "empty_area")
 		return false
 	end
 
 	local card = find_card_in_area(area, data and data.index, data and data.card_key)
 	if not card then
+		trace_buy_block(data, area, "card_not_found")
+		return false
+	end
+	if purchase_unaffordable(card) then
+		trace_buy_block(data, area, "unaffordable", card)
 		return false
 	end
 
@@ -2077,11 +2139,18 @@ function SPECTATOR.perform_use_card(data)
 	if not card then
 		return false
 	end
+	if (data and data.area) == "shop_vouchers" and purchase_unaffordable(card) then
+		return false
+	end
 
 	-- Wheel / Ectoplasm pick a random editionless joker in a delayed event.
 	-- Vanilla crashes if that list is empty (card.lua eligible_card = nil).
 	local key = card_center_key(card)
 	if (key == "c_wheel_of_fortune" or key == "c_ectoplasm") and not has_editionless_joker() then
+		-- Offline, a recorded use implies an editionless joker existed; lacking one is divergence.
+		if MP.REPLAY and MP.REPLAY.is_playing then
+			return false
+		end
 		return true
 	end
 
@@ -2144,6 +2213,9 @@ function SPECTATOR.perform_buy_booster(data)
 	local area = get_card_area_by_name("shop_booster")
 	local card = find_card_in_area(area, data and data.index, data and data.card_key)
 	if not card then
+		return false
+	end
+	if purchase_unaffordable(card) then
 		return false
 	end
 	local ok = invoke_g_func("use_card", { config = { ref_table = card } })
@@ -2298,23 +2370,92 @@ end
 
 function SPECTATOR.perform_team_card_sync(data)
 	local sync = MP.SYNC and MP.SYNC.TEAM_CARD
-	if not (sync and sync.handle_sync and data and data.cardKey) then
-		return true
+	if not (sync and sync.handle_sync and type(data) == "table" and data.cardKey) then
+		return false
 	end
-	sync.handle_sync({
+	local ok, applied = pcall(sync.handle_sync, {
 		cardKey = data.cardKey,
 		actionType = data.actionType,
 		cardData = data.cardData,
-		playerId = data.sourcePlayerId,
-		sourcePlayerId = data.sourcePlayerId,
+		playerId = data.playerId or data.sourcePlayerId,
+		sourcePlayerId = data.sourcePlayerId or data.playerId,
 	})
-	return true
+	return ok and applied ~= false
 end
 
--- Central dispatch: one entry point for every replayable action type.
+-- Shared events arrive independently of the watched player's local actions.
+-- Apply the same state/domain operations without re-entering network handlers.
+function SPECTATOR.perform_shared_event(action_type, data)
+	if type(data) ~= "table" then return false end
+	local state_apply = MP.STATE_APPLY
+	local internal = MP.NETWORKING_INTERNAL or {}
+	if action_type == "ENEMY_INFO" then
+		if not (state_apply and state_apply.enemy_info) then return false end
+		state_apply.enemy_info(data)
+	elseif action_type == "ENEMY_LOCATION" then
+		if not (state_apply and state_apply.enemy_location) then return false end
+		state_apply.enemy_location(data)
+	elseif action_type == "PLAYER_INFO" then
+		if not (state_apply and state_apply.player_info) then return false end
+		state_apply.player_info(data.lives, data.lifeLossReason, data.previousLives, data.team)
+	elseif action_type == "MONEY_UPDATE" then
+		if not (state_apply and state_apply.money_update) then return false end
+		state_apply.money_update(data.money, data.delta, data.sourcePlayerId)
+	elseif action_type == "TEAM_CARD_SYNC" then
+		return SPECTATOR.perform_team_card_sync(data)
+	elseif action_type == "TEAM_HAND_LEVEL_SYNC" then
+		local sync = MP.SYNC and MP.SYNC.TEAM_HAND_LEVEL
+		if not (sync and sync.handle_sync) then return false end
+		return sync.handle_sync(data, true)
+	elseif action_type == "START_ANTE_TIMER" or action_type == "PAUSE_ANTE_TIMER" then
+		local timer = MP.ANTE_TIMER_RUNTIME
+		if not timer then return false end
+		if MP.REPLAY and MP.REPLAY.is_playing then
+			return timer.apply_recorded_state({
+				time = data.time, timer_started = action_type == "START_ANTE_TIMER" and not data.local_timer,
+				nemesis_timer_started = action_type == "START_ANTE_TIMER" and data.local_timer,
+			})
+		end
+		local handler = action_type == "START_ANTE_TIMER" and timer.handle_start_ante_timer or timer.handle_pause_ante_timer
+		if not handler then return false end
+		handler(data.time, data.serverNow, data.deadlineAt, data.timerGeneration)
+	elseif action_type == "COOP_BLIND_START" then
+		if not internal.start_match_blind_runtime then return false end
+		internal.start_match_blind_runtime(data.blindRow, data.blindKind, data.duelRole, data.blindTarget)
+	elseif action_type == "TEAM_SKIP_BLIND" then
+		if not internal.handle_team_skip_blind_runtime then return false end
+		internal.handle_team_skip_blind_runtime(data.blindRow, data.ante)
+	elseif action_type == "END_COOP_BLIND" then
+		if not internal.end_current_coop_blind_runtime then return false end
+		internal.end_current_coop_blind_runtime(data.lost)
+	elseif action_type == "COOP_BOSS_BLIND" then
+		local boss = MP.COOP_BOSS_BLIND
+		if not (boss and boss.handle_server_update) then return false end
+		if boss.can_apply_replay_update and not boss.can_apply_replay_update(data) then return false end
+		boss.handle_server_update(data)
+	elseif action_type == "END_PVP" then
+		return SPECTATOR.perform_end_pvp(data)
+	elseif action_type == "PARTICIPANT_DISCONNECTED" then
+		local flow = MP.NETWORKING_INTERNAL
+		if not (flow and flow.handle_enemy_disconnected) then return false end
+		flow.handle_enemy_disconnected(data.username, data.timeout, data.playerId)
+	elseif action_type == "PARTICIPANT_RECONNECTED" then
+		local flow = MP.NETWORKING_INTERNAL
+		if not (flow and flow.handle_enemy_reconnected) then return false end
+		flow.handle_enemy_reconnected(data.username, data.playerId)
+	else
+		return nil
+	end
+	return true
+end
 -- Returns true (done), false (not ready — caller may queue), or nil
 -- (unknown type).
-function SPECTATOR.perform_action(action_type, data)
+function SPECTATOR.perform_action(action_type, data, verification, settled_verification)
+	local verifier = MP.TESTING and MP.TESTING.STATE_VERIFIER
+	if verifier and verifier.verify and verification then
+		local verified = verifier.verify(action_type, verification, settled_verification)
+		if verified == false and MP.REPLAY and MP.REPLAY.is_playing then return false end
+	end
 	if action_type == "START_RUN" then
 		return SPECTATOR.perform_start_run(data)
 	elseif action_type == "PLAY_HAND" then
@@ -2353,8 +2494,14 @@ function SPECTATOR.perform_action(action_type, data)
 		return SPECTATOR.perform_sort_hand(data)
 	elseif action_type == "REROLL_BOSS" then
 		return SPECTATOR.perform_reroll_boss()
-	elseif action_type == "TEAM_CARD_SYNC" then
-		return SPECTATOR.perform_team_card_sync(data)
+	elseif action_type == "TEAM_CARD_SYNC" or action_type == "ENEMY_INFO"
+		or action_type == "ENEMY_LOCATION" or action_type == "PLAYER_INFO"
+		or action_type == "MONEY_UPDATE" or action_type == "TEAM_HAND_LEVEL_SYNC"
+		or action_type == "START_ANTE_TIMER" or action_type == "PAUSE_ANTE_TIMER"
+		or action_type == "COOP_BLIND_START" or action_type == "TEAM_SKIP_BLIND"
+		or action_type == "END_COOP_BLIND" or action_type == "COOP_BOSS_BLIND"
+		or action_type == "PARTICIPANT_DISCONNECTED" or action_type == "PARTICIPANT_RECONNECTED" then
+		return SPECTATOR.perform_shared_event(action_type, data)
 	end
 	return nil
 end
@@ -2391,83 +2538,94 @@ local ACTION_WINDOW_CLOSED = {
 	end,
 }
 
-function SPECTATOR.enqueue_replay_action(action_type, data, step, board_state)
-	SPECTATOR.pending_replay_queue[#SPECTATOR.pending_replay_queue + 1] = {
-		type = action_type,
-		data = data,
-		step = step,
-		board_state = board_state,
-		target = SPECTATOR.target_player_id,
-		attempts = 0,
+function SPECTATOR.enqueue_replay_action(action_type, data, step, board_state, verification, settled_verification)
+	local entry = {
+		type = action_type, data = data, step = step, board_state = board_state,
+		verification = verification, settledVerification = settled_verification,
+		target = SPECTATOR.target_player_id, attempts = 0,
 	}
-	table.sort(SPECTATOR.pending_replay_queue, function(a, b)
-		local sa = tonumber(a.step) or 0
-		local sb = tonumber(b.step) or 0
-		return sa < sb
-	end)
+	local queue = SPECTATOR.pending_replay_queue
+	-- Shared events retain arrival order. Numbered actions can be repaired into
+	-- sequence without allowing an unnumbered event to sort ahead of them.
+	if step ~= nil then
+		for index, queued in ipairs(queue) do
+			local queued_step = tonumber(queued.step)
+			if queued_step and queued_step > step then
+				table.insert(queue, index, entry)
+				return
+			end
+		end
+	end
+	queue[#queue + 1] = entry
 end
 
--- Replay commands must observe a settled simulation: vanilla lands gameplay
--- effects through queued E_MANAGER events, and executing the next command
--- mid-chain reads state the target never saw. A leftover ease/idle event
--- that never drains used to look "busy" forever; treat a stuck small queue
--- as settled instead of waiting 600 ticks then logging a fake timeout.
-local SETTLE_MAX_TICKS = 180
-local SETTLE_STUCK_TICKS = 45
-SPECTATOR._settle_ticks = 0
-SPECTATOR._settle_stuck = 0
-SPECTATOR._settle_last_n = 0
+-- Never turn an arbitrary tick count into a settled state. A busy engine stays
+-- busy until its actual queues, locks, draws, and transitions have finished.
+local IDLE_HAND_SHARED_EVENTS = {
+	ENEMY_INFO = true, ENEMY_LOCATION = true, PLAYER_INFO = true, MONEY_UPDATE = true,
+	TEAM_CARD_SYNC = true, TEAM_HAND_LEVEL_SYNC = true,
+	START_ANTE_TIMER = true, PAUSE_ANTE_TIMER = true,
+}
+-- Opponent score/location HUD only mutates match-domain presentation state, never
+-- the canonical sim. The live path applies these the instant they arrive (no
+-- stability gate), so replay must too — waiting for the scoring queue to drain
+-- delayed the friend's score until blind resolve. Money/lives syncs stay gated:
+-- they ease canonical dollars/lives and must land on a stable boundary.
+local OPPONENT_PRESENTATION_EVENTS = { ENEMY_INFO = true, ENEMY_LOCATION = true }
 local function sim_busy(action_type)
-	if G and G.STATES then
-		if G.STATE == G.STATES.DRAW_TO_HAND then
-			return true
+	if OPPONENT_PRESENTATION_EVENTS[action_type] then return false end
+	if G and G.STATES and G.STATE == G.STATES.HAND_PLAYED and not IDLE_HAND_SHARED_EVENTS[action_type] then
+		-- A server-resolved blind can legitimately idle in HAND_PLAYED. Only its
+		-- recorded outcome/phase action may cross that particular stable boundary.
+		local phase_action = action_type == "END_PVP" or action_type == "CASH_OUT" or action_type == "END_COOP_BLIND"
+		local head = SPECTATOR.pending_replay_queue and SPECTATOR.pending_replay_queue[1]
+		if head and (head.type == "END_PVP" or head.type == "CASH_OUT" or head.type == "END_COOP_BLIND") then
+			phase_action = true
 		end
-		if G.STATE == G.STATES.HAND_PLAYED then
-			-- In server-resolved blinds (PvP boss), when the player finishes their hands
-			-- (or is waiting for enemy), the game idles in HAND_PLAYED with an empty event queue.
-			-- Treating HAND_PLAYED as busy when card scoring animations have finished
-			-- permanently deadlocks the replay queue, preventing END_PVP or CASH_OUT from ever executing.
-			local is_phase_action = action_type == "END_PVP" or action_type == "CASH_OUT"
-			if not is_phase_action and SPECTATOR.pending_replay_queue and SPECTATOR.pending_replay_queue[1] then
-				local head = SPECTATOR.pending_replay_queue[1]
-				if head.type == "END_PVP" or head.type == "CASH_OUT" then
-					is_phase_action = true
-				end
-			end
-			if not is_phase_action then
-				return true
-			end
+		if not phase_action then return true end
+	end
+	if MP.CANONICAL_STATE and MP.CANONICAL_STATE.is_stable_boundary then
+		return not MP.CANONICAL_STATE.is_stable_boundary()
+	end
+	return (SMODS and tonumber(SMODS.cards_to_draw) or 0) > 0 or count_e_manager_events() > 0
+end
+
+local function fail_queued_action(entry, message)
+	local description = string.format("Action #%s (%s) could not be applied: %s",
+		tostring(entry.step or "?"), tostring(entry.type), tostring(message))
+	local offline_replay = MP.REPLAY and MP.REPLAY.is_playing
+	if offline_replay then
+		-- Keep the failed entry in place. Besides preserving diagnostics, this
+		-- prevents Next from skipping it and continuing from an invalid state.
+		MP.REPLAY.paused = true
+		MP.REPLAY.seek_target = nil
+		MP.REPLAY.last_error = description
+		if MP.UTILS and MP.UTILS.trace_gameplay then
+			MP.UTILS.trace_gameplay("replay", "action_failed", {
+				step = entry.step, action = entry.type, attempts = entry.attempts,
+				queue = #(SPECTATOR.pending_replay_queue or {}), state = G and G.STATE or nil,
+				error = description, level = "error",
+			})
 		end
-	end
-	if SMODS and SMODS.cards_to_draw and SMODS.cards_to_draw > 0 then
-		return true
-	end
-	local n = count_e_manager_events()
-	if n <= 0 then
-		SPECTATOR._settle_ticks = 0
-		SPECTATOR._settle_stuck = 0
-		SPECTATOR._settle_last_n = 0
-		return false
-	end
-	if n == SPECTATOR._settle_last_n then
-		SPECTATOR._settle_stuck = (SPECTATOR._settle_stuck or 0) + 1
 	else
-		SPECTATOR._settle_stuck = 0
-		SPECTATOR._settle_last_n = n
+		-- A live spectator can recover from the target's authoritative snapshot.
+		clear_pending_replay_state()
+		request_catch_up_snapshot(true)
 	end
-	SPECTATOR._settle_ticks = (SPECTATOR._settle_ticks or 0) + 1
-	-- One or two events sitting at the same count are almost always an
-	-- ambient ease that will never empty the queue.
-	if n <= 2 and (SPECTATOR._settle_stuck or 0) >= SETTLE_STUCK_TICKS then
-		SPECTATOR._settle_ticks = 0
-		return false
+	if not offline_replay and MP.TESTING and MP.TESTING.log_spectator then
+		MP.TESTING.log_spectator("QUEUE", "playback_failed", description)
 	end
-	if SPECTATOR._settle_ticks > SETTLE_MAX_TICKS then
-		SPECTATOR._settle_ticks = 0
-		SPECTATOR._settle_stuck = 0
-		return false
+end
+
+local function numeric_action_step(step)
+	if step == nil then
+		return nil
 	end
-	return true
+	local numeric = tonumber(step)
+	if not numeric or numeric < 1 or numeric % 1 ~= 0 then
+		return nil, "Invalid action step."
+	end
+	return numeric
 end
 
 -- Drains at most one ready action per call (called from the update cycle).
@@ -2475,14 +2633,33 @@ function SPECTATOR.drain_pending_replay_actions()
 	if not SPECTATOR.is_spectating or SPECTATOR.is_catching_up then
 		return
 	end
-	local queue = SPECTATOR.pending_replay_queue
-	if not queue or #queue == 0 then
+	local offline_replay = MP.REPLAY and MP.REPLAY.is_playing
+	if offline_replay and (MP.REPLAY.leave_pending or MP.REPLAY.startup_failed
+		or MP.REPLAY.last_error or (G and G.screenwipe)) then
 		return
 	end
+	local verifier = MP.TESTING and MP.TESTING.STATE_VERIFIER
+	if verifier and verifier.verify_pending then verifier.verify_pending() end
+	if offline_replay and MP.REPLAY.last_error then return end
+	local queue = SPECTATOR.pending_replay_queue
+	if not queue or #queue == 0 then return end
 
 	local entry = queue[1]
 	if entry.target ~= SPECTATOR.target_player_id then
 		table.remove(queue, 1)
+		return
+	end
+	local step, step_err = numeric_action_step(entry.step)
+	if step_err then
+		fail_queued_action(entry, step_err)
+		return
+	end
+	if step and step <= SPECTATOR.current_step then
+		table.remove(queue, 1)
+		return
+	end
+	if step and step > SPECTATOR.current_step + 1 then
+		fail_queued_action(entry, string.format("Expected action #%d first.", SPECTATOR.current_step + 1))
 		return
 	end
 
@@ -2495,72 +2672,93 @@ function SPECTATOR.drain_pending_replay_actions()
 		or entry.type == "SELECT_BLIND"
 		or entry.type == "TOGGLE_SHOP"
 		or entry.type == "END_PVP"
+		or entry.type == "END_COOP_BLIND"
 
 	local max_attempts = is_phase_action and 1000 or PENDING_MAX_ATTEMPTS
 	if entry.attempts > max_attempts then
-		if MP.TESTING and MP.TESTING.log_spectator then
-			MP.TESTING.log_spectator("QUEUE", "drop_timeout", string.format("%s #%s (try=%d)", entry.type, tostring(entry.step or "?"), entry.attempts))
-		end
-		table.remove(queue, 1)
+		fail_queued_action(entry, "Timed out while waiting for Balatro to become ready.")
 		return
 	end
 
 	local window_closed = ACTION_WINDOW_CLOSED[entry.type]
 	if window_closed and window_closed() then
-		if MP.TESTING and MP.TESTING.log_spectator then
-			MP.TESTING.log_spectator("QUEUE", "drop_window", string.format("%s #%s", entry.type, tostring(entry.step or "?")))
-		end
-		table.remove(queue, 1)
+		fail_queued_action(entry, "Its gameplay window has already closed.")
 		return
 	end
 
 	if not SPECTATOR.is_executing_action then
-		local ok, result = pcall(SPECTATOR.perform_action, entry.type, entry.data)
-		if ok and result == true then
-			if entry.step and tonumber(entry.step) then
-				SPECTATOR.current_step = math.max(SPECTATOR.current_step, tonumber(entry.step))
-			end
-			if MP.TESTING and MP.TESTING.log_spectator then
+		local ok, result = pcall(SPECTATOR.perform_action, entry.type, entry.data, entry.verification, entry.settledVerification)
+		if not ok then
+			fail_queued_action(entry, result)
+			return
+		end
+		if result == true then
+			if step then SPECTATOR.current_step = step end
+			if offline_replay and MP.UTILS and MP.UTILS.trace_gameplay then
+				MP.UTILS.trace_gameplay("replay", "action_applied", {
+					step = entry.step, action = entry.type, attempts = entry.attempts,
+					queue = math.max(0, #queue - 1), state = G and G.STATE or nil,
+				})
+			elseif MP.TESTING and MP.TESTING.log_spectator then
 				MP.TESTING.log_spectator("QUEUE", "exec_ok", string.format("%s #%s (try=%d)", entry.type, tostring(entry.step or "?"), entry.attempts))
 			end
 			table.remove(queue, 1)
+		elseif result == nil then
+			fail_queued_action(entry, "Unsupported replay action type.")
 		end
 	end
 end
 
-function SPECTATOR.execute_action(action)
-	if not action or type(action) ~= "table" then
-		return
+-- Convert the persisted/streamed v2 envelope once at the playback boundary.
+-- Internal queue entries deliberately retain the existing engine-facing shape.
+local function normalize_replay_action(action)
+	if type(action) ~= "table" or type(action.type) ~= "string" or action.type == "" then
+		return nil, "Invalid replay action."
 	end
+	if action.format == nil and action.sequence == nil and action.payload == nil then return action end
+	if action.format ~= "mpe.action_replay" or action.formatVersion ~= 2
+		or type(action.payload) ~= "table" or type(action.sequence) ~= "number" then
+		return nil, "Unsupported or invalid replay action envelope."
+	end
+	return {
+		type = action.type, data = action.payload, step = action.sequence,
+		verification = action.verification, settledVerification = action.settledVerification,
+	}
+end
 
-	-- In-order pipeline: if earlier actions are waiting in the replay queue,
-	-- or the engine is busy processing animation chains, enqueue this action
-	-- so actions execute strictly in sequential step order.
+function SPECTATOR.execute_action(action)
+	local err
+	action, err = normalize_replay_action(action)
+	if not action then return false, err end
+	local step, step_err = numeric_action_step(action.step)
+	if step_err then return false, step_err end
+	if step and step <= SPECTATOR.current_step then return true end
+
 	local queue = SPECTATOR.pending_replay_queue or {}
 	if #queue > 0 or sim_busy(action.type) then
-		SPECTATOR.enqueue_replay_action(action.type, action.data, tonumber(action.step))
-		return
+		SPECTATOR.enqueue_replay_action(action.type, action.data, step, nil, action.verification, action.settledVerification)
+		return true
 	end
-
-	local step = tonumber(action.step)
-	if step then
-		if step <= SPECTATOR.current_step then
-			return
-		end
-		SPECTATOR.current_step = math.max(SPECTATOR.current_step, step)
-	else
-		SPECTATOR.current_step = SPECTATOR.current_step + 1
+	if step and step > SPECTATOR.current_step + 1 then
+		return false, string.format("Expected action #%d before #%d.", SPECTATOR.current_step + 1, step)
 	end
-
-	local action_type = action.type
-	local data = action.data or {}
-
+	local action_type, data = action.type, action.data or {}
 	SPECTATOR.is_executing_action = true
-	local ok, result = pcall(SPECTATOR.perform_action, action_type, data)
+	local ok, result = pcall(SPECTATOR.perform_action, action_type, data, action.verification, action.settledVerification)
 	SPECTATOR.is_executing_action = false
-	if ok and result == false then
-		SPECTATOR.enqueue_replay_action(action_type, data, step)
+	if not ok then return false, tostring(result) end
+	if result == false then
+		SPECTATOR.enqueue_replay_action(action_type, data, step, nil, action.verification, action.settledVerification)
+		return true
 	end
+	if result == nil then return false, "Unsupported replay action type: " .. action_type end
+	if step then SPECTATOR.current_step = step end
+	return true
+end
+
+function SPECTATOR.handle_shared_event(action_type, data)
+	if not SPECTATOR.is_spectating or SPECTATOR.is_catching_up then return false end
+	return SPECTATOR.execute_action({ type = action_type, data = data })
 end
 
 local function to_game_number(value, fallback)
@@ -2850,6 +3048,11 @@ function SPECTATOR.perform_start_run(data)
 	if not (G and G.GAME) then
 		return false
 	end
+	if MP.REPLAY and MP.REPLAY.is_playing then
+		-- The canonical initial snapshot was captured after run creation. Its
+		-- state and simulation inputs already contain START_RUN's effects.
+		return true
+	end
 
 	local sim_inputs = data and data.sim_inputs
 	if type(sim_inputs) == "table" then
@@ -2997,13 +3200,28 @@ function SPECTATOR.apply_comeback_state(data)
 end
 
 function SPECTATOR.apply_live_board_state(board_state)
-	if not board_state or not G or not G.GAME then
-		return
+	if MP.CANONICAL_STATE and MP.CANONICAL_STATE.is_snapshot(board_state) then
+		if SPECTATOR.applying_snapshot then return false, "A canonical snapshot is already being restored." end
+		SPECTATOR.applying_snapshot = true
+		local accepted, err = MP.CANONICAL_STATE.request_restore(board_state, {
+			check_identity = true,
+			on_complete = function(ok, restore_err)
+				SPECTATOR.applying_snapshot = false
+				if ok then
+					SPECTATOR.current_step = tonumber(board_state.step) or SPECTATOR.current_step
+					SPECTATOR.is_catching_up = false
+				elseif MP.UTILS and MP.UTILS.trace_gameplay then
+					MP.UTILS.trace_gameplay("spectator", "canonical_snapshot_failed", { error = restore_err, level = "error" })
+				end
+			end,
+		})
+		if not accepted then SPECTATOR.applying_snapshot = false end
+		return accepted, err
 	end
-
+	if not board_state or not G or not G.GAME then return false, "The replay board is not ready." end
 	SPECTATOR.applying_snapshot = true
 
-	pcall(function()
+	local snapshot_ok, snapshot_err = pcall(function()
 
 	local apply_state = tonumber(board_state.state) or board_state.state
 	local keep_shop_for_pack = is_booster_pack_state(apply_state)
@@ -3472,14 +3690,6 @@ function SPECTATOR.apply_live_board_state(board_state)
 	if board_state.vouchers_used then
 		G.GAME.used_vouchers = board_state.vouchers_used
 	end
-	if board_state.used_packs and G.GAME.current_round then
-		local used_packs = {}
-		for pack_pos, pack_key in pairs(board_state.used_packs) do
-			local pos = tonumber(pack_pos) or pack_pos
-			used_packs[pos] = tostring(pack_key)
-		end
-		G.GAME.current_round.used_packs = used_packs
-	end
 	if board_state.joker_slots and G.jokers and G.jokers.config then
 		G.jokers.config.card_limit = tonumber(board_state.joker_slots) or G.jokers.config.card_limit
 	end
@@ -3534,25 +3744,41 @@ function SPECTATOR.apply_live_board_state(board_state)
 	if board_state.location and MP.GAME then
 		MP.GAME.location = board_state.location
 	end
-	-- In a round the dollars/chips row is the score. Location belongs on
-	-- shop / blind-select. Always showing location here is why PvP switches
-	-- replaced the score with "Playing …".
-	if should_show_blind_hud(target_state)
-		or (G.STATES and (target_state == G.STATES.ROUND_EVAL or target_state == G.STATES.NEW_ROUND))
-	then
-		if MP.UI and MP.UI.hide_enemy_location then
-			MP.UI.hide_enemy_location()
+	-- Restore the opponent's location as well as the watched player's board.
+	-- Location actions update it between checkpoints, including during blinds.
+	if MP.GAME and board_state.pvp_enemy then
+		local enemy = MP.GAME.enemy or {}
+		MP.GAME.enemy = enemy
+		if board_state.pvp_enemy.raw_location ~= nil then
+			enemy.raw_location = board_state.pvp_enemy.raw_location
 		end
-	else
-		if MP.UI and MP.UI.show_enemy_location then
-			MP.UI.show_enemy_location()
+		if board_state.pvp_enemy.location ~= nil then
+			enemy.location = board_state.pvp_enemy.location
 		end
-		if MP.UI and MP.UI.refresh_enemy_location_ui then
-			pcall(MP.UI.refresh_enemy_location_ui)
+	end
+	local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH
+	if match_domain and board_state.match and match_domain.apply_replay_state then
+		match_domain.apply_replay_state(board_state.match)
+		if match_domain.apply_replay_lobby and board_state.lobby then
+			match_domain.apply_replay_lobby(board_state.lobby)
 		end
+		if MP.DOMAIN and MP.DOMAIN.TEAMS and MP.DOMAIN.TEAMS.recalculate_state then
+			MP.DOMAIN.TEAMS.recalculate_state()
+		end
+		if MP.OPPONENTS and MP.OPPONENTS.refresh_primary_enemy_view then
+			MP.OPPONENTS.refresh_primary_enemy_view()
+		end
+	end
+	if MP.UI and MP.UI.show_enemy_location then
+		MP.UI.show_enemy_location()
 	end
 
 	end)
+
+	if not snapshot_ok then
+		SPECTATOR.applying_snapshot = false
+		return false, tostring(snapshot_err)
+	end
 
 	-- After the last clear_queue (round-eval rebuild), snap colours so a
 	-- deleted ease cannot leave the previous boss room colour stuck.
@@ -3589,6 +3815,7 @@ function SPECTATOR.apply_live_board_state(board_state)
 	if SPECTATOR.is_catching_up then
 		finish_catch_up()
 	end
+	return true
 end
 
 function SPECTATOR.handle_spectator_history(payload)
@@ -3672,23 +3899,30 @@ function SPECTATOR.handle_spectator_action_stream(parsed_action)
 		return
 	end
 
-	local step = tonumber(action_obj.step or parsed_action.stepIndex)
-	if step and step <= SPECTATOR.current_step then
+	local normalized, normalize_err = normalize_replay_action(action_obj)
+	if not normalized then
+		if MP.UTILS and MP.UTILS.trace_gameplay then
+			MP.UTILS.trace_gameplay("spectator", "action_envelope_rejected", { error = normalize_err, level = "error" })
+		end
 		return
 	end
-
+	action_obj = normalized
+	local step = tonumber(action_obj.step or parsed_action.stepIndex)
+	if step and step <= SPECTATOR.current_step then return end
 	if SPECTATOR.is_catching_up then
 		SPECTATOR.pending_actions[#SPECTATOR.pending_actions + 1] = action_obj
 		return
 	end
-
 	local queue = SPECTATOR.pending_replay_queue or {}
 	if #queue > 0 or sim_busy(action_obj.type) or (step and step > SPECTATOR.current_step + 1) then
-		SPECTATOR.enqueue_replay_action(action_obj.type, action_obj.data, step)
+		SPECTATOR.enqueue_replay_action(action_obj.type, action_obj.data, step, nil, action_obj.verification, action_obj.settledVerification)
 		return
 	end
 
-	SPECTATOR.execute_action(action_obj)
+	local executed, err = SPECTATOR.execute_action(action_obj)
+	if executed == false then
+		fail_queued_action(action_obj, err)
+	end
 end
 
 function SPECTATOR.handle_spectator_receive_snapshot(payload)
@@ -3761,7 +3995,10 @@ function SPECTATOR.handle_spectator_receive_snapshot(payload)
 			h_count, d_count, tostring(disc_left)))
 	end
 
-	SPECTATOR.apply_live_board_state(board_state)
+	local applied = SPECTATOR.apply_live_board_state(board_state)
+	if applied == false then
+		return
+	end
 	SPECTATOR.last_applied_snapshot = fingerprint
 end
 

@@ -4,7 +4,6 @@ MP.CONNECTION_FEEDBACK = MP.CONNECTION_FEEDBACK or {}
 MP.CONNECTION_RESUME = MP.CONNECTION_RESUME or {}
 
 local connection_flow = {}
-local connection_action_runtime = {}
 local connection_feedback = MP.CONNECTION_FEEDBACK
 local connection_resume = MP.CONNECTION_RESUME
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
@@ -642,11 +641,27 @@ function connection_flow.handle_keep_alive()
 end
 
 function connection_flow.handle_enemy_disconnected(username, timeout, player_id)
-	MP.CONNECTION_FEEDBACK.begin_enemy_disconnect(username, timeout, player_id)
+	local function apply()
+		return MP.CONNECTION_FEEDBACK.begin_enemy_disconnect(username, timeout, player_id)
+	end
+	if MP.RECORDER and MP.RECORDER.record_shared_event_application then
+		return MP.RECORDER.record_shared_event_application("PARTICIPANT_DISCONNECTED", {
+			username = username, timeout = timeout, playerId = player_id,
+		}, apply)
+	end
+	return apply()
 end
 
 function connection_flow.handle_enemy_reconnected(username, player_id)
-	MP.CONNECTION_FEEDBACK.handle_enemy_reconnected(username, player_id)
+	local function apply()
+		return MP.CONNECTION_FEEDBACK.handle_enemy_reconnected(username, player_id)
+	end
+	if MP.RECORDER and MP.RECORDER.record_shared_event_application then
+		return MP.RECORDER.record_shared_event_application("PARTICIPANT_RECONNECTED", {
+			username = username, playerId = player_id,
+		}, apply)
+	end
+	return apply()
 end
 
 function connection_flow.handle_error(message, display)

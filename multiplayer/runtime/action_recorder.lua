@@ -6,6 +6,25 @@ local RECORDER = MP.RECORDER
 RECORDER.is_recording = false
 RECORDER.step_index = 0
 
+local function build_match_metadata(run_info)
+	run_info = type(run_info) == "table" and run_info or {}
+	local lobby_config = MP.LOBBY and MP.LOBBY.config or {}
+	local client_policy = MP.RUNTIME_POLICY and MP.RUNTIME_POLICY.client or {}
+	return {
+		seed = run_info.seed,
+		stake = run_info.stake or lobby_config.stake,
+		back = run_info.back or lobby_config.back,
+		challenge = run_info.challenge or lobby_config.challenge,
+		sleeve = run_info.sleeve or lobby_config.sleeve,
+		cocktail = run_info.cocktail or lobby_config.cocktail,
+		game_mode = lobby_config.gamemode,
+		ruleset = lobby_config.ruleset,
+		player_name = MP.LOBBY and MP.LOBBY.client and MP.LOBBY.client.username or nil,
+		mod_version = client_policy.version or MP.version,
+		game_version = G and G.VERSION or nil,
+	}
+end
+
 local function json_num(v)
 	if type(v) == "number" then
 		return v
@@ -25,13 +44,50 @@ local function json_num(v)
 	return tonumber(tostring(v)) or 0
 end
 
-function RECORDER.reset()
+local function trace_replay(event, fields)
+	if MP.UTILS and MP.UTILS.trace_gameplay then
+		MP.UTILS.trace_gameplay("replay", event, fields)
+	end
+end
+
+function RECORDER.reset(run_info)
+	RECORDER.stop()
+	if MP.REPLAY_JOURNAL and MP.REPLAY_JOURNAL.reset then MP.REPLAY_JOURNAL.reset() end
 	RECORDER.step_index = 0
 	RECORDER.is_recording = true
 	RECORDER.eval_context = nil
+	if MP.REPLAY_STORE and MP.REPLAY_STORE.begin_match and not (MP.SPECTATOR and MP.SPECTATOR.is_spectating) then
+		local replay_id, err = MP.REPLAY_STORE.begin_match(build_match_metadata(run_info))
+		trace_replay(replay_id and "recording_started" or "recording_unavailable", {
+			replay_id = replay_id, error = err, level = not replay_id and "error" or nil,
+		})
+	end
 end
 
 function RECORDER.stop()
+	local was_recording = RECORDER.is_recording
+	local finished
+	if MP.REPLAY_STORE and MP.REPLAY_STORE.finish_match then
+		finished = MP.REPLAY_STORE.finish_match(nil, "interrupted")
+	end
+	if was_recording then
+		trace_replay(finished and "recording_interrupted" or "recording_interrupt_failed", {
+			step = RECORDER.step_index, level = not finished and "error" or nil,
+		})
+	end
+	RECORDER.is_recording = false
+	RECORDER.eval_context = nil
+end
+
+function RECORDER.finish_match(result, status)
+	local finished
+	if MP.REPLAY_STORE and MP.REPLAY_STORE.finish_match then
+		finished = MP.REPLAY_STORE.finish_match(result, status or "completed")
+	end
+	trace_replay(finished and "recording_finished" or "recording_finish_failed", {
+		result = result, status = status or "completed", step = RECORDER.step_index,
+		level = not finished and "error" or nil,
+	})
 	RECORDER.is_recording = false
 	RECORDER.eval_context = nil
 end
@@ -475,6 +531,8 @@ function RECORDER.capture_live_board_state(deep)
 			score_text = tostring(enemy.score_text or "0"),
 			hands = tonumber(enemy.hands),
 			username = enemy.username,
+			raw_location = enemy.raw_location,
+			location = enemy.location,
 		}
 	end
 
@@ -575,57 +633,98 @@ function RECORDER.capture_live_board_state(deep)
 				board_state[input_key] = input_value
 			end
 		end
+		local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH
+		if match_domain and match_domain.capture_replay_state then
+			board_state.match = match_domain.capture_replay_state()
+			board_state.lobby = match_domain.capture_replay_lobby()
+		end
 	end
 
 	return board_state
 end
 
-function RECORDER.record_action(action_type, payload)
-	if not RECORDER.is_recording then
-		return
-	end
-	if not (MP.LOBBY and MP.LOBBY.code) then
+local function upload_match_checkpoint(snapshot, step, position)
+	if not RECORDER.is_recording or not (MP.LOBBY and MP.LOBBY.code) then
 		return
 	end
 	if MP.SPECTATOR and MP.SPECTATOR.is_spectating then
 		return
 	end
-
-	RECORDER.step_index = RECORDER.step_index + 1
-	local step = RECORDER.step_index
-
-	if MP.has_lobby_spectators and not MP.has_lobby_spectators() then
+	if not (snapshot and MP.ACTIONS and MP.ACTIONS.match_replay_checkpoint) then
 		return
 	end
-
-	-- Stream only the action name and vanilla inputs (indices). Never shop
-	-- contents, hand, or deck. REROLL_SHOP stays type+step with empty data.
-	local action_entry = {
-		step = step,
-		type = action_type,
-		data = payload or {},
-	}
-
-	local ok, json_data = pcall(json.encode, action_entry)
-	if ok and json_data and MP.ACTIONS and MP.ACTIONS.spectator_action_stream then
-		MP.ACTIONS.spectator_action_stream(json_data, step)
+	local ok, json_data = pcall(json.encode, snapshot)
+	if ok and json_data then
+		MP.ACTIONS.match_replay_checkpoint(json_data, step, position)
 	end
+end
 
+local function trace_storage_failure(operation, step, ok, result)
+	if ok and result ~= false then
+		return
+	end
+	trace_replay("storage_failed", {
+		stage = operation, step = step, level = "error",
+		error = ok and "The replay store rejected the operation." or tostring(result),
+	})
+end
+
+local function append_recorded_action(action_type, payload, stream_to_spectators)
+	local journal = MP.REPLAY_JOURNAL
+	if not (journal and journal.begin) then return false, "Replay journaling is unavailable." end
+	local step, err = journal.begin(action_type, payload, {
+		source = stream_to_spectators and "local" or "network",
+		stream_to_spectators = stream_to_spectators,
+	})
+	if not step then
+		trace_replay("action_rejected", { action = action_type, error = err, level = "error" })
+		return false, err
+	end
 	if MP.TESTING and MP.TESTING.log_spectator then
-		local detail = string.format("#%d", step)
-		if action_type == "DISCARD" or action_type == "PLAY_HAND" then
-			local c_idx = {}
-			if type(payload) == "table" and type(payload.cards) == "table" then
-				for _, ci in ipairs(payload.cards) do c_idx[#c_idx + 1] = tostring(ci) end
-			end
-			detail = string.format("#%d [%s] hand=%d deck=%d", step, table.concat(c_idx, ","),
-				(G and G.hand and G.hand.cards and #G.hand.cards) or 0,
-				(G and G.deck and G.deck.cards and #G.deck.cards) or 0)
-		elseif action_type == "SELECT_BLIND" or action_type == "SKIP_BLIND" then
-			detail = string.format("#%d blind=%s", step, tostring(payload and (payload.key or payload.blind_row) or ""))
-		end
-		MP.TESTING.log_spectator("REC", action_type, detail)
+		MP.TESTING.log_spectator("REC", action_type, "#" .. tostring(step))
 	end
+	return step
+end
+
+function RECORDER.record_action(action_type, payload)
+	return append_recorded_action(action_type, payload, true)
+end
+
+function RECORDER.record_shared_event(action_type, payload)
+	return append_recorded_action(action_type, payload, false)
+end
+
+function RECORDER.record_shared_event_application(action_type, payload, apply)
+	if not (RECORDER.is_recording and MP.LOBBY and MP.LOBBY.code
+		and not (MP.SPECTATOR and MP.SPECTATOR.is_spectating)) then return apply() end
+	local contract = MP.REPLAY_CONTRACT
+	local entry = contract and contract.get_event and contract.get_event(action_type)
+	local coverage = entry and entry.coverage or "unknown"
+	if coverage ~= "recorded" then
+		-- Derived results still apply to the live match. They are not inputs.
+		if coverage == "missing" or coverage == "adapter_required" or coverage == "unknown" then
+			trace_replay("action_rejected", {
+				action = action_type,
+				error = "Replay event is not recording-ready: " .. tostring(action_type) .. " [" .. coverage .. "]",
+				level = "error",
+			})
+		end
+		return apply()
+	end
+	local journal = MP.REPLAY_JOURNAL
+	local pending, err = journal and journal.prepare(action_type, payload, { source = "network" })
+	if not pending then
+		trace_replay("action_rejected", { action = action_type, error = err, level = "error" })
+		-- A replay coverage failure is visible in diagnostics; it must not prevent
+		-- the real multiplayer packet from reaching its existing game handler.
+		return apply()
+	end
+	local ok, result = pcall(apply)
+	if not ok then journal.cancel(pending, result); error(result, 0) end
+	if result == false then journal.cancel(pending, "The shared event was buffered or rejected."); return false end
+	local step, commit_err = journal.commit_applied(pending)
+	if not step then return false, commit_err end
+	return result
 end
 
 function RECORDER.handle_spectator_request_snapshot(payload)
@@ -797,27 +896,44 @@ end
 
 -- Helper functions to record specific actions
 
+-- Called by the journal only after START_RUN reaches a real stable boundary.
+-- Capturing inside Game:start_run can persist loading locks, draws, and queues.
+function RECORDER.capture_initial_snapshot(step, run_info)
+	local snapshot, snapshot_err = MP.CANONICAL_STATE and MP.CANONICAL_STATE.capture(step, "initial")
+	if not snapshot then
+		trace_replay("initial_snapshot_capture_failed", { error = snapshot_err, level = "error" })
+		return false, snapshot_err
+	end
+	if MP.REPLAY_STORE then
+		local storage_ok, stored = pcall(MP.REPLAY_STORE.capture_initial_snapshot, snapshot, build_match_metadata(run_info))
+		trace_storage_failure("initial_snapshot", snapshot.step, storage_ok, stored)
+		if not storage_ok or stored == false then return false, stored end
+		trace_replay("initial_snapshot_saved", { step = snapshot.step })
+	end
+	upload_match_checkpoint(snapshot, snapshot.step, "initial")
+	return true
+end
+
 function RECORDER.record_start_run(run_info)
 	local data = run_info or {}
-	-- Stream the pool / shop-roll inputs with the very first action so the
-	-- spectator's simulation rolls identical cards without needing a
-	-- snapshot. Snapshots stay reserved for switching watched players.
+	-- Live spectators still use these inputs when constructing the run shell.
+	-- Offline playback restores them from the post-START_RUN initial snapshot.
 	local sim_inputs = RECORDER.capture_sim_inputs()
-	if sim_inputs then
-		data.sim_inputs = sim_inputs
-	end
+	if sim_inputs then data.sim_inputs = sim_inputs end
 	RECORDER.record_action("START_RUN", data)
 end
 
-function RECORDER.record_play_hand(card_indices)
+function RECORDER.record_play_hand(card_indices, card_keys)
 	RECORDER.record_action("PLAY_HAND", {
 		cards = card_indices or {},
+		card_keys = card_keys,
 	})
 end
 
-function RECORDER.record_discard(card_indices)
+function RECORDER.record_discard(card_indices, card_keys)
 	RECORDER.record_action("DISCARD", {
 		cards = card_indices or {},
+		card_keys = card_keys,
 	})
 end
 
@@ -896,14 +1012,6 @@ end
 
 function RECORDER.record_toggle_shop()
 	RECORDER.record_action("TOGGLE_SHOP", {})
-end
-
-function RECORDER.record_end_pvp(lost, pvp_timer_lost)
-	RECORDER.record_action("END_PVP", {
-		lost = not not lost,
-		pvp_timer_lost = not not pvp_timer_lost,
-		lives = tonumber(MP.GAME and MP.GAME.lives),
-	})
 end
 
 function RECORDER.record_cash_out()

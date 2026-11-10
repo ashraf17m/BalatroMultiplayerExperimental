@@ -16,7 +16,9 @@ local function find_lobby_player(predicate)
 end
 
 function MP.get_self_lobby_player()
-	local player_id = (G and G.MP_ID or nil)
+	local replay = MP.REPLAY
+	local player_id = (replay and replay.is_playing and replay.viewpoint_player_id)
+		or (G and G.MP_ID or nil)
 	return find_lobby_player(function(player)
 		return player.id == player_id
 	end)

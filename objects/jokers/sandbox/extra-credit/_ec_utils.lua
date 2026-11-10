@@ -2,8 +2,6 @@
 -- Shared utility functions for Extra Credit jokers ported to Sandbox
 -- This file is prefixed with underscore to ensure it loads before the joker files
 
-local content_runtime = MP.CONTENT.RUNTIME
-
 MP.EC = MP.EC or {}
 
 local function is_sandbox_layer_active()

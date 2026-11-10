@@ -335,9 +335,10 @@ local function get_ready_blind_target(blind_row, blind_kind)
 	end
 
 	local ante_scaling = (G and G.GAME and G.GAME.starting_params and G.GAME.starting_params.ante_scaling or nil) or 1
-	local target = apply_ready_blind_runtime_modifiers(blind_amount * blind_def.mult * ante_scaling)
+	local mult = MP.get_all_boss_normal_scaling_mult(blind_def.mult, blind_row)
+	local target = apply_ready_blind_runtime_modifiers(blind_amount * mult * ante_scaling)
 	if MP.is_coop_run and MP.is_coop_run() and MP.scale_coop_blind_amount then
-		target = MP.scale_coop_blind_amount(target, ante, blind_def.mult)
+		target = MP.scale_coop_blind_amount(target, ante, mult)
 	end
 	return target
 end
@@ -377,9 +378,6 @@ function match_action_runtime.coop_boss_blind(phase, ante, boss_key)
 end
 
 function match_action_runtime.unready_blind()
-	if match_domain.clear_next_blind_context then
-		match_domain.clear_next_blind_context()
-	end
 	Client.queue_send(MP.MATCH_WIRE.build_unready_blind_payload())
 end
 
@@ -683,10 +681,6 @@ MP.ACTIONS.send_team_money = match_action_runtime.send_team_money
 -- Section 3: Match Flow Runtime (Internal orchestration)
 -- ==========================================================================
 
-local function get_blind_choice_internal()
-	return MP.BLIND_CHOICE_INTERNAL or {}
-end
-
 local function get_match_timer_start_time(timer_kind)
 	if MP.ANTE_TIMER_RUNTIME and MP.ANTE_TIMER_RUNTIME.get_match_start_time then
 		return MP.ANTE_TIMER_RUNTIME.get_match_start_time(timer_kind)
@@ -708,7 +702,7 @@ local function parse_server_blind_target(blind_target)
 		return nil
 	end
 
-	local numeric_target = nil
+	local numeric_target
 	if BALATRO.to_score_number then
 		numeric_target = BALATRO.to_score_number(blind_target)
 	else
@@ -726,9 +720,9 @@ local function parse_server_blind_target(blind_target)
 	if type(to_big) == "function" then
 		local ok, target = pcall(to_big, target_text)
 		if ok and target ~= nil then
-			local numeric_target = BALATRO.to_score_number and BALATRO.to_score_number(target) or nil
-			if numeric_target ~= nil then
-				return numeric_target
+			local converted_target = BALATRO.to_score_number and BALATRO.to_score_number(target) or nil
+			if converted_target ~= nil then
+				return converted_target
 			end
 			if type(target) ~= "string" then
 				return target
@@ -846,7 +840,10 @@ function match_flow_runtime.start_match_runtime(seed, stake_str, deck_state)
 	end
 	if not (MP.SPECTATOR and (MP.SPECTATOR.is_spectator_role or MP.SPECTATOR.is_spectating)) then
 		if MP.RECORDER and MP.RECORDER.reset then
-			MP.RECORDER.reset()
+			local replay_info = MP.UTILS.copy_table_shallow(deck_state)
+			replay_info.seed = seed
+			replay_info.stake = stake
+			MP.RECORDER.reset(replay_info)
 		end
 	end
 	BALATRO.start_lobby_run({ seed = seed, stake = stake })
@@ -917,9 +914,6 @@ function match_flow_runtime.start_match_blind_runtime(blind_row, blind_kind, due
 	if blind_choice.clear_skip_ready_state then
 		blind_choice.clear_skip_ready_state()
 	end
-	if match_domain.clear_next_blind_context then
-		match_domain.clear_next_blind_context()
-	end
 	set_server_coop_blind_target(is_pvp_blind and nil or blind_target)
 
 	if is_pvp_blind then
@@ -935,7 +929,8 @@ end
 function match_flow_runtime.handle_team_skip_blind_runtime(blind_row, ante)
 	local is_cooperative_skip_mode = MP.is_teams_mode()
 		or (MP.is_coop_lobby_type and MP.is_coop_lobby_type())
-	if not is_cooperative_skip_mode or not MP.LOBBY or not MP.LOBBY.code then
+	if not is_cooperative_skip_mode or not MP.LOBBY
+		or not (MP.LOBBY.code or (MP.REPLAY and MP.REPLAY.is_playing)) then
 		return
 	end
 	if blind_row ~= "Small" and blind_row ~= "Big" then
@@ -1015,9 +1010,6 @@ function match_flow_runtime.end_current_pvp_runtime(lost, pvp_timer_lost)
 	if MP.UI and MP.UI.refresh_timer_hud_binding then
 		MP.UI.refresh_timer_hud_binding()
 	end
-	if MP.RECORDER and MP.RECORDER.is_recording and not (MP.SPECTATOR and MP.SPECTATOR.is_spectating) then
-		MP.RECORDER.record_end_pvp(lost, pvp_timer_lost)
-	end
 end
 
 function match_flow_runtime.end_current_coop_blind_runtime(lost)
@@ -1046,6 +1038,9 @@ function match_flow_runtime.handle_match_win_runtime()
 	if match_domain.mark_match_won then
 		match_domain.mark_match_won()
 	end
+	if MP.RECORDER and MP.RECORDER.is_recording then
+		MP.RECORDER.finish_match("win")
+	end
 	log_terminal_match_memory()
 	win_game()
 end
@@ -1060,6 +1055,9 @@ function match_flow_runtime.handle_match_alone_runtime()
 		match_domain.mark_match_abandoned()
 	elseif match_domain.mark_match_alone then
 		match_domain.mark_match_alone()
+	end
+	if MP.RECORDER and MP.RECORDER.is_recording then
+		MP.RECORDER.finish_match("abandoned", "abandoned")
 	end
 	log_terminal_match_memory()
 	BALATRO.set_paused(true)
@@ -1081,6 +1079,9 @@ function match_flow_runtime.handle_match_loss_runtime()
 		is_new_loss = MP.GAME.end_game_result ~= "loss"
 		MP.GAME.won = false
 		MP.GAME.end_game_result = "loss"
+	end
+	if MP.RECORDER and MP.RECORDER.is_recording then
+		MP.RECORDER.finish_match("loss")
 	end
 	if is_new_loss then
 		log_terminal_match_memory()
@@ -1107,6 +1108,9 @@ function match_flow_runtime.handle_match_ended_runtime()
 	if MP.GAME then
 		MP.GAME.won = false
 		MP.GAME.end_game_result = left and "abandoned" or "ended"
+	end
+	if MP.RECORDER and MP.RECORDER.is_recording then
+		MP.RECORDER.finish_match(MP.GAME and MP.GAME.end_game_result or "ended")
 	end
 	log_terminal_match_memory()
 	BALATRO.set_paused(true)
@@ -1152,6 +1156,26 @@ local function buffer_resume_method(method_name, ...)
 end
 
 
+local function route_shared_event(event_type, data, apply)
+	local spectator = MP.SPECTATOR
+	if spectator and spectator.is_spectating then
+		if spectator.handle_shared_event then
+			return spectator.handle_shared_event(event_type, data)
+		end
+		return false
+	end
+	if MP.RECORDER and MP.RECORDER.record_shared_event_application then
+		-- The callback may only buffer a packet while a resume is in progress.
+		-- Journal it only when the callback actually applies the shared mutation.
+		return MP.RECORDER.record_shared_event_application(event_type, data, apply)
+	end
+	return apply()
+end
+
+function match_message_runtime.route_shared_event(event_type, data, apply)
+	return route_shared_event(event_type, data, apply)
+end
+
 local function call_match_flow_runtime(method_name, ...)
 	local match_flow_runtime = ensure_match_flow_runtime()
 	local method = match_flow_runtime and match_flow_runtime[method_name] or nil
@@ -1187,65 +1211,56 @@ function match_message_runtime.handle_start_game(first_arg, stake_str, back, cha
 end
 
 function match_message_runtime.handle_start_blind(blind_row, blind_kind, duel_role, blind_target)
-	call_match_flow_runtime("start_match_blind_runtime", blind_row, blind_kind, duel_role, blind_target)
+	route_shared_event("COOP_BLIND_START", {
+		blindRow = blind_row, blindKind = blind_kind, duelRole = duel_role, blindTarget = blind_target,
+	}, function()
+		call_match_flow_runtime("start_match_blind_runtime", blind_row, blind_kind, duel_role, blind_target)
+	end)
 end
 
 function match_message_runtime.handle_team_skip_blind(blind_row, ante)
-	call_match_flow_runtime("handle_team_skip_blind_runtime", blind_row, ante)
+	route_shared_event("TEAM_SKIP_BLIND", { blindRow = blind_row, ante = ante }, function()
+		call_match_flow_runtime("handle_team_skip_blind_runtime", blind_row, ante)
+	end)
 end
 
 function match_message_runtime.handle_end_pvp(lost, pvp_timer_lost)
-	-- Spectators are not on the resume-buffer path. Applying endPvP here is
-	-- how they learn the round is over, same as a live player.
-	if not (MP.SPECTATOR and MP.SPECTATOR.is_spectating) then
-		if buffer_resume_method("buffer_runtime_match_outcome", "endPvP", lost, pvp_timer_lost) then
-			return
-		end
+	if MP.SPECTATOR and MP.SPECTATOR.is_spectating then
+		route_shared_event("END_PVP", { lost = lost, pvp_timer_lost = pvp_timer_lost }, function()
+			call_match_flow_runtime("end_current_pvp_runtime", lost, pvp_timer_lost)
+		end)
+		return
 	end
-
+	if buffer_resume_method("buffer_runtime_match_outcome", "endPvP", lost, pvp_timer_lost) then return end
 	call_match_flow_runtime("end_current_pvp_runtime", lost, pvp_timer_lost)
 end
 
 function match_message_runtime.handle_end_coop_blind(lost)
-	if not (MP.SPECTATOR and MP.SPECTATOR.is_spectating) then
-		if buffer_resume_method("buffer_runtime_match_outcome", "endCoopBlind", lost) then
-			return
-		end
-	end
-
-	call_match_flow_runtime("end_current_coop_blind_runtime", lost)
+	route_shared_event("END_COOP_BLIND", { lost = lost }, function()
+		if buffer_resume_method("buffer_runtime_match_outcome", "endCoopBlind", lost) then return end
+		call_match_flow_runtime("end_current_coop_blind_runtime", lost)
+	end)
 end
 
 function match_message_runtime.handle_player_info(lives, life_loss_reason, previous_lives, team)
-	if buffer_resume_method("buffer_runtime_player_info", lives, life_loss_reason, previous_lives, team) then
-		return
-	end
-
-	apply_state_update("player_info", lives, life_loss_reason, previous_lives, team)
+	route_shared_event("PLAYER_INFO", {
+		lives = lives, lifeLossReason = life_loss_reason, previousLives = previous_lives, team = team,
+	}, function()
+		if buffer_resume_method("buffer_runtime_player_info", lives, life_loss_reason, previous_lives, team) then return false end
+		apply_state_update("player_info", lives, life_loss_reason, previous_lives, team)
+	end)
 end
 
 function match_message_runtime.handle_money_update(money, delta, source_player_id)
 	trace_runtime_event("team_money.update_received", {
-		money = money,
-		delta = delta,
-		source_player_id = source_player_id,
+		money = money, delta = delta, source_player_id = source_player_id,
 	})
-
-	if buffer_resume_method("buffer_runtime_money_update", money, delta, source_player_id) then
-		trace_runtime_event("team_money.update_buffered_for_resume", {
-			money = money,
-			delta = delta,
-			source_player_id = source_player_id,
-		})
-		return
-	end
-
-	trace_runtime_event("team_money.update_dispatch_apply", {
-		money = money,
-		delta = delta,
-		source_player_id = source_player_id,
-	})
-	apply_state_update("money_update", money, delta, source_player_id)
+	route_shared_event("MONEY_UPDATE", {
+		money = money, delta = delta, sourcePlayerId = source_player_id,
+	}, function()
+		if buffer_resume_method("buffer_runtime_money_update", money, delta, source_player_id) then return false end
+		apply_state_update("money_update", money, delta, source_player_id)
+	end)
 end
 
 function match_message_runtime.handle_win_game()
@@ -1289,32 +1304,29 @@ function match_message_runtime.handle_match_ended()
 end
 
 function match_message_runtime.handle_enemy_info(enemy_info)
-	if buffer_resume_method("buffer_runtime_enemy_info", enemy_info) then
-		return
-	end
-
-	apply_state_update("enemy_info", enemy_info)
+	route_shared_event("ENEMY_INFO", enemy_info, function()
+		if buffer_resume_method("buffer_runtime_enemy_info", enemy_info) then return false end
+		apply_state_update("enemy_info", enemy_info)
+	end)
 end
 
 function match_message_runtime.handle_enemy_location(options)
-	if buffer_resume_method("buffer_runtime_enemy_location", options) then
-		return
-	end
-
-	apply_state_update("enemy_location", options)
+	route_shared_event("ENEMY_LOCATION", options, function()
+		if buffer_resume_method("buffer_runtime_enemy_location", options) then return false end
+		apply_state_update("enemy_location", options)
+	end)
 end
 
 function match_message_runtime.handle_coop_boss_blind(phase, ante, revision, source_player_id, boss_key, is_reroll)
-	if MP.COOP_BOSS_BLIND and MP.COOP_BOSS_BLIND.handle_server_update then
-		MP.COOP_BOSS_BLIND.handle_server_update({
-			phase = phase,
-			ante = ante,
-			revision = revision,
-			source_player_id = source_player_id,
-			boss_key = boss_key,
-			is_reroll = is_reroll,
-		})
-	end
+	local update = {
+		phase = phase, ante = ante, revision = revision, source_player_id = source_player_id,
+		boss_key = boss_key, is_reroll = is_reroll,
+	}
+	route_shared_event("COOP_BOSS_BLIND", update, function()
+		if MP.COOP_BOSS_BLIND and MP.COOP_BOSS_BLIND.handle_server_update then
+			MP.COOP_BOSS_BLIND.handle_server_update(update)
+		end
+	end)
 end
 
 MP.NETWORKING_INTERNAL.handle_start_game = match_message_runtime.handle_start_game
@@ -1331,5 +1343,6 @@ MP.NETWORKING_INTERNAL.handle_match_ended = match_message_runtime.handle_match_e
 MP.NETWORKING_INTERNAL.handle_enemy_info = match_message_runtime.handle_enemy_info
 MP.NETWORKING_INTERNAL.handle_enemy_location = match_message_runtime.handle_enemy_location
 MP.NETWORKING_INTERNAL.handle_coop_boss_blind = match_message_runtime.handle_coop_boss_blind
+MP.NETWORKING_INTERNAL.route_shared_event = match_message_runtime.route_shared_event
 
 return match_flow_runtime

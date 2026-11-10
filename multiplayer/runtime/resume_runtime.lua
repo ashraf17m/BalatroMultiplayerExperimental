@@ -4,7 +4,6 @@ MP.RESUME = resume_runtime
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
 local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or {}
-local reconnect_domain = MP.DOMAIN and MP.DOMAIN.RECONNECT or {}
 
 local RESUME_SYNC_BUFFER = resume_runtime
 local RESUME_SNAPSHOT = resume_runtime
@@ -1164,14 +1163,23 @@ end
 -- ============================================================================
 -- 5. Game Run Start Hook & Lifecycle (from resume_runtime.lua)
 -- ============================================================================
+-- Canonical replay snapshots reuse the proven reconnect serializers instead of
+-- maintaining a second, partial Card/GAME save format.
+resume_runtime.build_saved_run_snapshot = build_resume_run_snapshot
+resume_runtime.build_saved_match_state = build_resume_match_state
+resume_runtime.is_stable_checkpoint = is_safe_resume_checkpoint
+
 function resume_runtime.on_game_start_run(args)
+	if args and args.mp_canonical_replay then
+		if MP.CANONICAL_STATE and MP.CANONICAL_STATE.finish_restore then
+			MP.CANONICAL_STATE.finish_restore(args)
+		end
+		return
+	end
 	if not (args and args.mp_resume) then
 		return
 	end
 
-	if reconnect_domain and reconnect_domain.set_resume_transition_active then
-		reconnect_domain.set_resume_transition_active(false)
-	end
 	local queued_resume = resume_runtime.consume_runtime_resume and resume_runtime.consume_runtime_resume() or nil
 
 	resume_runtime.clear_resume_main_menu_ui()

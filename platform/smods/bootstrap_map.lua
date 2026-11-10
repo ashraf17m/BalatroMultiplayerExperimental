@@ -28,6 +28,10 @@ local OBJECT_DIRECTORIES = {
 }
 
 local CORE_RUNTIME_FILES = {
+	"multiplayer/replay_contract/events.lua",
+	"multiplayer/replay_contract/state.lua",
+	"multiplayer/replay_contract/hud.lua",
+	"multiplayer/replay_contract/_init.lua",
 	"platform/hooks/local_feature_hooks.lua",
 	"platform/hooks/spectator_record_hooks.lua",
 	"multiplayer/runtime/game_update_cycle.lua",
@@ -43,8 +47,13 @@ local CORE_RUNTIME_FILES = {
 	"multiplayer/domain/reconnect.lua",
 	"multiplayer/reconnect_persistence.lua",
 	"multiplayer/runtime/resume_runtime.lua",
+	"multiplayer/replay_store.lua",
+	"multiplayer/runtime/state_fingerprint.lua",
+	"multiplayer/runtime/canonical_state.lua",
+	"multiplayer/runtime/replay_journal.lua",
 	"multiplayer/runtime/action_recorder.lua",
 	"multiplayer/runtime/action_playback.lua",
+	"multiplayer/replay_controller.lua",
 	"multiplayer/coop_save_persistence.lua",
 }
 
@@ -84,6 +93,8 @@ local UI_BOUNDARY_FILES = {
 	"multiplayer/ui/lobby_options.lua",
 	"multiplayer/ui/end_game_overlay.lua",
 	"multiplayer/ui/spectator_viewport_view.lua",
+	"multiplayer/ui/replay_viewport_view.lua",
+	"multiplayer/ui/replay_menu.lua",
 	"multiplayer/ui/coop_blind_curve_preview.lua",
 	"multiplayer/ui/main_menu_selection.lua",
 	"multiplayer/ui/main_menu_custom_ruleset_editor.lua",

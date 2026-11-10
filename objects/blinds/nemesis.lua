@@ -24,6 +24,7 @@ SMODS.Blind({
 	boss = { min = 1, max = 10 },
 	atlas = "player_blind_col",
 	discovered = true,
+	no_mod_badges = true,
 	in_pool = function(self)
 		return false
 	end,

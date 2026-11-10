@@ -1,30 +1,12 @@
 if MP.PLATFORM.SMODS.is_mod_loadable("JokerDisplay") then
 	if JokerDisplay then
 		local jd_def = JokerDisplay.Definitions
-		local function style_depletion_reminder(card, reminder_text, remaining)
-			local children = reminder_text and reminder_text.children
-			if not children then return end
-			for i = 2, 4 do
-				if children[i] then children[i].config.colour = remaining == 1 and G.C.RED or G.C.UI.TEXT_INACTIVE end
-			end
-		end
-
 		local function parenthesized_ref(ref_table, ref_value, colour)
 			local ref_node = { ref_table = ref_table, ref_value = ref_value }
 			if colour then ref_node.colour = colour end
 			return {
 				{ text = "(" },
 				ref_node,
-				{ text = ")" },
-			}
-		end
-
-		local function depletion_count_reminder(ref_value)
-			return {
-				{ text = "(" },
-				{ ref_table = "card.ability.extra", ref_value = ref_value },
-				{ text = "/" },
-				{ ref_table = "card.joker_display_values", ref_value = "start_count" },
 				{ text = ")" },
 			}
 		end

@@ -239,8 +239,7 @@ local function parse_table(parser, depth)
 	skip_space(parser)
 	while parser.index <= parser.length and parser.source:sub(parser.index, parser.index) ~= "}" do
 		note_parsed_value(parser)
-		local key = nil
-		local value = nil
+		local key, value
 		local char = parser.source:sub(parser.index, parser.index)
 
 		if char == "[" then

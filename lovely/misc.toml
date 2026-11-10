@@ -124,6 +124,32 @@ end
 '''
 match_indent = true
 
+# One-shot replay diagnostic: shop joker pool fingerprint. Same RNG but different
+# shop cards means the pool array diverged across the restore boundary. Log the
+# ordered pool keys (live vs replay) so the exact composition/order delta is visible.
+[[patches]]
+[patches.pattern]
+target = "functions/common_events.lua"
+pattern = '''return _pool, _pool_key..(not _legendary and G.GAME.round_resets.ante or '')'''
+position = "before"
+payload = '''
+if _type == 'Joker' and G and G.STATES and G.STATE == G.STATES.SHOP and MP.UTILS and MP.UTILS.trace_gameplay then
+	local mode = (MP.REPLAY and MP.REPLAY.is_playing) and 'replay' or 'live'
+	local real_keys, unavail = {}, 0
+	for _, k in ipairs(_pool) do
+		if k == 'UNAVAILABLE' then unavail = unavail + 1
+		elseif #real_keys < 200 then real_keys[#real_keys + 1] = k end
+	end
+	MP.UTILS.trace_gameplay('replay', 'joker_pool', {
+		mode = mode, pool_key = tostring(_pool_key), ante = G.GAME.round_resets.ante,
+		slots = #_pool, real = #real_keys, unavail = unavail, pool_size = _pool_size,
+		object_weights = (SMODS and SMODS.optional_features and SMODS.optional_features.object_weights) or false,
+		keys = table.concat(real_keys, ','),
+	})
+end
+'''
+match_indent = true
+
 # Steamodded guard for one-frame deck flashing when switching after set_sprites updates.
 [[patches]]
 [patches.pattern]
@@ -172,5 +198,33 @@ position = 'before'
 payload = '''
 MP._DEBUG_PANIC_COLLECTS = (MP._DEBUG_PANIC_COLLECTS or 0) + 1
 '''
+match_indent = true
+times = 1
+
+# Pack-variant rolls must stay on the captured RNG chain for replay/spectator determinism.
+[[patches]]
+[patches.pattern]
+target = '''=[SMODS _ "src/overrides.lua"]'''
+pattern = "G.P_CENTERS['p_buffoon_normal_'..(math.random(1, 2))]"
+position = 'at'
+payload = "G.P_CENTERS['p_buffoon_normal_'..MP.pack_variant('mp_first_buffoon')]"
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "tag.lua"
+pattern = "'p_arcana_mega_'..(math.random(1,2))"
+position = 'at'
+payload = "'p_arcana_mega_'..MP.pack_variant('mp_charm_tag')"
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "tag.lua"
+pattern = "'p_celestial_mega_'..(math.random(1,2))"
+position = 'at'
+payload = "'p_celestial_mega_'..MP.pack_variant('mp_meteor_tag')"
 match_indent = true
 times = 1

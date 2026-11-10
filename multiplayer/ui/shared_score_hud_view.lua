@@ -29,7 +29,7 @@ local function get_cooperative_shared_display_score()
 		if enemy and enemy.in_match ~= false and (global_coop or (self_team_id and enemy.team == self_team_id)) then
 			total_score = MP.INSANE_INT.add(
 				total_score,
-				enemy.score or enemy.synced_score or MP.INSANE_INT.empty()
+				enemy.synced_score or enemy.score or MP.INSANE_INT.empty()
 			)
 		end
 	end
@@ -550,6 +550,26 @@ local function recalc_row_dollars_chips_layout()
 end
 
 function MP.UI.show_enemy_location()
+	-- A delayed location update must not replace the score after a blind has
+	-- already started. Balatro's state is authoritative; location is only the
+	-- fallback for snapshots captured before a state was available.
+	local states = G and G.STATES
+	local state = G and G.STATE
+	local scoring = states and (
+		state == states.SELECTING_HAND
+		or state == states.HAND_PLAYED
+		or state == states.DRAW_TO_HAND
+		or state == states.PLAY_TAROT
+	)
+	local location = tostring((MP.GAME and MP.GAME.location) or "")
+	if scoring or location == "loc_playing" or location:match("^loc_playing%-") then
+		MP.UI.hide_enemy_location()
+		return
+	end
+	if BALATRO.get_hud_element_by_id and BALATRO.get_hud_element_by_id("mp_enemy_location_row") then
+		MP.UI.refresh_enemy_location_ui()
+		return
+	end
 	if replace_row_dollars_chips(create_enemy_location_row()) then
 		recalc_row_dollars_chips_layout()
 	end
@@ -572,7 +592,8 @@ function MP.UI.hide_enemy_location()
 end
 
 function MP.UI.refresh_shared_score_ui()
-	if not (MP.LOBBY and MP.LOBBY.code and uses_cooperative_shared_score()) then
+	local match_context = MP.LOBBY and (MP.LOBBY.code or (MP.REPLAY and MP.REPLAY.is_playing))
+	if not (match_context and uses_cooperative_shared_score()) then
 		return
 	end
 

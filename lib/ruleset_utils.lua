@@ -40,6 +40,10 @@ local function get_active_ruleset()
 	if MP.LOBBY.code then
 		return MP.LOBBY.config.ruleset
 	end
+	-- Offline replay has the recorded ruleset in config but no lobby code.
+	if MP.REPLAY and MP.REPLAY.is_playing and MP.LOBBY.config then
+		return MP.LOBBY.config.ruleset
+	end
 	return nil
 end
 
@@ -121,7 +125,7 @@ function MP.UTILS.get_recommended_smods_version()
 	return MP.RUNTIME_POLICY
 		and MP.RUNTIME_POLICY.smods
 		and MP.RUNTIME_POLICY.smods.recommended_version
-		or "26.829.0"
+		or "26.1002.0"
 end
 
 function MP.UTILS.is_recommended_smods_version()

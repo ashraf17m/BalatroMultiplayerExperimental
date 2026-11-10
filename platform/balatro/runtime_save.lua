@@ -60,7 +60,7 @@ function BALATRO.write_saved_table(path, data)
 	end
 
 	if compress_and_save then
-		local ok, result = pcall(compress_and_save, path, data)
+		local ok = pcall(compress_and_save, path, data)
 		if ok and BALATRO.file_exists(path) then
 			return true
 		end

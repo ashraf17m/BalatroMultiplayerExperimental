@@ -5,7 +5,6 @@ MP.UI = MP.UI or {}
 MP.UI.PLAYERS_HUD_SHARED = MP.UI.PLAYERS_HUD_SHARED or {}
 local shared = MP.UI.PLAYERS_HUD_SHARED
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
-local OPPONENTS = MP.OPPONENTS or {}
 
 -- ============================================================================
 -- SECTION 1: SCORE FORMATTING, SHADERS & EASING
@@ -13,8 +12,6 @@ local OPPONENTS = MP.OPPONENTS or {}
 -- ============================================================================
 
 
-local DEFAULT_SCORE_TEXT_MAXW = 2.28
-local SCORE_TEXT_BOX_PADDING = 0.18
 local PVP_SCORE_EASE_DELAY = 0.8
 local RANK_POLYCHROME_SHADER_VERSION = "shared_polychrome_full_spectrum_2026_07_26"
 local RANK_POLYCHROME_SPEED = 1.7
@@ -79,35 +76,8 @@ local function format_score_int(score_int, fallback)
 	return tostring(fallback or "0")
 end
 
-local function format_score_text(score_text, score_int, prefer_score_int)
-	local parsed = score_int or parse_score_int(score_text)
-	if parsed then
-		return format_score_int(parsed, score_text)
-	end
-
-	local native_score = tonumber(clean_score_text(score_text))
-	if is_finite_number(native_score) and number_format then
-		local ok, formatted_score = pcall(number_format, native_score)
-		if ok and formatted_score ~= nil then
-			return tostring(formatted_score)
-		end
-	end
-	return tostring(score_text or "0")
-end
-
-local function get_scale_number(num, scale, max)
-	if not num or type(num) ~= "number" then return scale end
-	max = max or 10000
-	if math.abs(num) >= 100000000000 then
-		return scale * 5 / 7
-	elseif math.abs(num) >= max then
-		local num_digits = math.floor(math.log(math.abs(num) * 10, 10) + 1e-6)
-		local max_digits = math.floor(math.log(max * 10, 10) + 1e-6)
-		if num_digits > max_digits then
-			return scale * max_digits / num_digits
-		end
-	end
-	return scale
+local function format_score_text(score_text, score_int)
+	return format_score_int(score_int or parse_score_int(score_text), score_text)
 end
 
 local function score_digit_length(score_value)
@@ -125,7 +95,7 @@ local function score_digit_length(score_value)
 	return #text
 end
 
-local function score_scale(score_value, large_scale, small_scale, max_text_width)
+local function score_scale(score_value, large_scale, small_scale)
 	local preferred_scale = large_scale or 0.26
 	local minimum_scale = small_scale or math.min(preferred_scale, 0.3)
 	local digits = score_digit_length(score_value)
@@ -222,14 +192,23 @@ local function get_eased_score_display(bucket, key, target_score, options)
 	return update_score_display_table(state.display, target_text, state.score_int, true)
 end
 
+local function try_format_live_score(value)
+	if not number_format then return nil end
+	local ok, formatted = pcall(number_format, value)
+	if ok and formatted then
+		return formatted
+	end
+	return nil
+end
+
 local function get_self_live_score_display()
 	if not (MP.SPECTATOR and MP.SPECTATOR.is_spectating) and G and G.GAME then
 		local queue_chips = G.SCORE_DISPLAY_QUEUE and G.SCORE_DISPLAY_QUEUE[1]
 		local chips = queue_chips or G.GAME.chips
 		if chips ~= nil then
-			local chips_text = (queue_chips and number_format and pcall(number_format, queue_chips) and number_format(queue_chips))
+			local chips_text = (queue_chips and try_format_live_score(queue_chips))
 				or (G.GAME.chips_text and tostring(G.GAME.chips_text) ~= "" and tostring(G.GAME.chips_text))
-				or (number_format and pcall(number_format, chips) and number_format(chips))
+				or try_format_live_score(chips)
 				or tostring(chips)
 			return chips_text, chips
 		end
@@ -310,8 +289,7 @@ BALATRO.set_ui_function("mp_players_hud_score_text_update", function(e)
 		local new_scale = score_scale(
 			score_for_scale or new_text,
 			score_display.large_scale or e.config.scale,
-			score_display.small_scale,
-			score_display.max_text_width
+			score_display.small_scale
 		)
 		if math.abs((e.config.scale or new_scale) - new_scale) > 0.001 then
 			e.config.scale = new_scale
@@ -611,7 +589,7 @@ local function create_stat_text_label(stat_display, fallback_text, scale, colour
 	}
 end
 
-local function create_score_text_label(score_display, fallback_text, scale, colour, shadow, max_text_width)
+local function create_score_text_label(score_display, fallback_text, scale, colour, shadow)
 	if not score_display then
 		return create_text_label(fallback_text, scale, colour, shadow, { lang = G.LANGUAGES and G.LANGUAGES["en-us"] or nil })
 	end
@@ -619,7 +597,6 @@ local function create_score_text_label(score_display, fallback_text, scale, colo
 	score_display.text = score_display.text or tostring(fallback_text or "0")
 	score_display.large_scale = scale
 	score_display.small_scale = score_display.small_scale or math.min(scale or 0.18, 0.34)
-	score_display.max_text_width = max_text_width or score_display.max_text_width or DEFAULT_SCORE_TEXT_MAXW
 	return {
 		n = G.UIT.T,
 		config = {
@@ -628,7 +605,7 @@ local function create_score_text_label(score_display, fallback_text, scale, colo
 			ref_value = "text",
 			lang = G.LANGUAGES and G.LANGUAGES["en-us"] or nil,
 			func = "mp_players_hud_score_text_update",
-			scale = score_scale(score_display.text, scale or 0.18, score_display.small_scale, score_display.max_text_width),
+			scale = score_scale(score_display.text, scale or 0.18, score_display.small_scale),
 			colour = colour or G.C.WHITE,
 			shadow = shadow ~= false,
 		},
@@ -668,14 +645,13 @@ local function create_stake_score_box(score_text, minw, text_scale, text_colour,
 	local stake = (G and G.GAME and G.GAME.stake or nil) or 1
 	local stake_sprite = BALATRO.get_stake_sprite and BALATRO.get_stake_sprite(stake, icon_scale) or nil
 	local box_width = minw or 1.54
-	local score_text_maxw = math.max(0.6, box_width - (stake_sprite and (icon_size + 0.05) or 0) - 0.04)
 	local nodes = {}
 	if stake_sprite then
 		nodes[#nodes + 1] = { n = G.UIT.O, config = { object = stake_sprite, w = icon_size, h = icon_size, can_collide = false } }
 		nodes[#nodes + 1] = { n = G.UIT.C, config = { minw = 0.05, no_fill = true }, nodes = {} }
 	end
 	nodes[#nodes + 1] =
-		create_score_text_label(score_display, score_text or "0", text_scale or 0.18, text_colour or G.C.WHITE, nil, score_text_maxw)
+		create_score_text_label(score_display, score_text or "0", text_scale or 0.18, text_colour or G.C.WHITE, nil)
 
 	return {
 		n = G.UIT.R,
@@ -702,7 +678,6 @@ shared.format_score_int = format_score_int
 shared.update_score_display_table = update_score_display_table
 shared.get_score_display = get_score_display
 shared.get_player_score_display = get_player_score_display
-shared.get_score_text_scale = score_scale
 shared.PVP_SCORE_EASE_DELAY = PVP_SCORE_EASE_DELAY
 shared.get_self_live_score_display = get_self_live_score_display
 shared.ease_standings_score_number = ease_standings_score_number
@@ -1008,7 +983,6 @@ local create_player_blind_icon_object = shared.create_player_blind_icon_object
 local create_stake_score_box = shared.create_stake_score_box
 local create_blind_style_palette = shared.create_blind_style_palette
 local get_eased_score_display = shared.get_eased_score_display
-local get_player_score_display = shared.get_player_score_display
 local get_standings_stat_display = shared.get_standings_stat_display
 local create_blind_style_row = shared.create_blind_style_row
 
@@ -1389,7 +1363,6 @@ local function create_compact_standings_entry(entry, pvp_col)
 	local palette_source = entry.palette_colour or pvp_col
 	local palette = create_blind_style_palette and create_blind_style_palette(palette_source) or {}
 	local body_source = entry.body_colour or pvp_col
-	local far_right_source = entry.far_right_colour or body_source
 
 	return create_compact_score_row({
 		header_colour = palette.header or mix_colours(pvp_col, G.C.DYN_UI.MAIN, 0.35),
@@ -2154,18 +2127,18 @@ function MP.UI.get_sorted_players()
 end
 
 function MP.UI.get_pvp_score_to_beat()
-	local ref_player_id = nil
-	if MP.SPECTATOR and MP.SPECTATOR.is_spectating and MP.SPECTATOR.target_player_id then
-		ref_player_id = MP.SPECTATOR.target_player_id
-	else
-		ref_player_id = get_self_player_id()
-	end
+	local ref_player_id = (MP.SPECTATOR and MP.SPECTATOR.is_spectating and MP.SPECTATOR.target_player_id)
+		or get_self_player_id()
 
 	-- 1. Duel Bye: Solo player facing the Boss Blind target
 	if MP.is_duel_bye_blind and MP.is_duel_bye_blind() then
 		local ante = (G.GAME and G.GAME.round_resets and (G.GAME.round_resets.blind_ante or G.GAME.round_resets.ante)) or 1
 		local mult = 2
 		local scaling = (G.GAME and G.GAME.starting_params and G.GAME.starting_params.ante_scaling) or 1
+		local paperback = G and G.GAME and G.GAME["paperback"] or nil
+		if paperback and paperback.blind_multiplier ~= nil then
+			scaling = scaling * paperback.blind_multiplier
+		end
 		local get_amt = BALATRO.get_blind_amount or (type(get_blind_amount) == "function" and get_blind_amount)
 		local boss_chips = (get_amt and get_amt(ante) or 300) * mult * scaling
 		local boss_int = MP.INSANE_INT and MP.INSANE_INT.from_number and MP.INSANE_INT.from_number(boss_chips)
@@ -2461,6 +2434,11 @@ local hud_blind_badge_ref = G.FUNCS and G.FUNCS.HUD_blind_badge
 G.FUNCS = G.FUNCS or {}
 G.FUNCS.HUD_blind_badge = function(e)
 	if MP.UI.using_standings_blind_hud and MP.UI.using_standings_blind_hud() then
+		return
+	end
+	local blind = G and G.GAME and G.GAME.blind
+	-- SMODS only honors no_mod_badges for the blind choice and popup, not this HUD row.
+	if blind and blind.config and blind.config.blind and blind.config.blind.key == "bl_mp_nemesis" then
 		return
 	end
 	if hud_blind_badge_ref then

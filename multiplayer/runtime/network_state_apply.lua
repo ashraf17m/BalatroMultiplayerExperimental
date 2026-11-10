@@ -7,7 +7,6 @@ MP.STATE_APPLY_RUNTIME = state_apply_runtime
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
 local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or {}
-local lobby_domain = MP.DOMAIN and MP.DOMAIN.LOBBY or {}
 local load_required_domain = MP.UTILS and MP.UTILS.load_required_domain
 local load_required_service = MP.UTILS and MP.UTILS.load_required_service
 local trace_runtime_event = (MP.UTILS and MP.UTILS.trace_runtime_event) or function() end
@@ -187,21 +186,10 @@ function state_apply_runtime.handle_lobby_snapshot(snapshot_result)
 	end
 end
 
-function state_apply_runtime.handle_lobby_player_joined(snapshot_result)
-	state_apply_runtime.handle_lobby_snapshot(snapshot_result)
-end
-
-function state_apply_runtime.handle_lobby_player_updated(snapshot_result)
-	state_apply_runtime.handle_lobby_snapshot(snapshot_result)
-end
-
-function state_apply_runtime.handle_lobby_player_left(snapshot_result)
-	state_apply_runtime.handle_lobby_snapshot(snapshot_result)
-end
-
-function state_apply_runtime.handle_lobby_type_changed(snapshot_result)
-	state_apply_runtime.handle_lobby_snapshot(snapshot_result)
-end
+state_apply_runtime.handle_lobby_player_joined = state_apply_runtime.handle_lobby_snapshot
+state_apply_runtime.handle_lobby_player_updated = state_apply_runtime.handle_lobby_snapshot
+state_apply_runtime.handle_lobby_player_left = state_apply_runtime.handle_lobby_snapshot
+state_apply_runtime.handle_lobby_type_changed = state_apply_runtime.handle_lobby_snapshot
 
 function state_apply_runtime.handle_lobby_team_assignment()
 	refresh_lobby_main_menu_if_needed()
@@ -239,7 +227,6 @@ end
 function state_apply_runtime.handle_remote_money_update(money, delta, source_player_id)
 	local game = (G and G.GAME) or nil
 	if game and (G and G.STAGES and G.STAGE == G.STAGES.RUN or false) then
-		local delta_value = tonumber(delta)
 		local current_money = MP.get_local_money()
 		local diff = money - current_money
 		trace_runtime_event("team_money.remote_apply_start", {
@@ -380,7 +367,7 @@ if not lobby_domain then
 	return nil
 end
 
-local match_domain = load_required_domain(
+match_domain = load_required_domain(
 	"MATCH",
 	MATCH_DOMAIN_METHODS,
 	"multiplayer/domain/match.lua",
@@ -573,10 +560,9 @@ function network_state_apply.money_update(money, delta, source_player_id)
 end
 
 function network_state_apply.enemy_info(enemy_info)
-	local update_result = match_domain.apply_enemy_info(
-		enemy_info,
-		(G and G.MP_ID or nil)
-	)
+	local self_player = MP.get_self_lobby_player and MP.get_self_lobby_player() or nil
+	local self_player_id = (self_player and self_player.id) or (G and G.MP_ID or nil)
+	local update_result = match_domain.apply_enemy_info(enemy_info, self_player_id)
 
 	state_apply_runtime.handle_enemy_info(update_result)
 end

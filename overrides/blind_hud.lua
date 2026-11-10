@@ -39,7 +39,8 @@ local function get_scaled_coop_blind_amount(self)
 	end
 	local current_ante = (G and G.GAME and G.GAME.round_resets and (G.GAME.round_resets.blind_ante or G.GAME.round_resets.ante)) or nil
 	local blind_mult = self.config and self.config.blind and self.config.blind.mult or nil
-	local scaled_amount = server_amount ~= nil and server_amount
+	local used_server_target = server_amount ~= nil
+	local scaled_amount = used_server_target and server_amount
 		or MP.scale_coop_blind_amount and MP.scale_coop_blind_amount(base_amount, current_ante, blind_mult)
 		or base_amount
 	scaled_amount = to_score_number(scaled_amount)
@@ -50,23 +51,24 @@ local function get_scaled_coop_blind_amount(self)
 	if MP.GAME then
 		MP.GAME.coop_blind_target_chips = scaled_amount
 	end
-	return scaled_amount
+	return scaled_amount, used_server_target
 end
 
 local function apply_coop_blind_score_scaling(self)
-	local scaled_amount = get_scaled_coop_blind_amount(self)
+	local scaled_amount, used_server_target = get_scaled_coop_blind_amount(self)
 	if not scaled_amount then
 		clear_coop_blind_base(self)
-		return
+		return false
 	end
 
 	local chip_text = number_format(scaled_amount)
 	if BALATRO.set_current_blind_score and BALATRO.set_current_blind_score(scaled_amount, chip_text) then
-		return
+		return used_server_target
 	end
 
 	self.chips = scaled_amount
 	self.chip_text = chip_text
+	return used_server_target
 end
 
 MP.HOOKS.register_method_hook(Blind, "Blind", "draw", "mp.blind_hud.hide_floating_icon", {
@@ -159,10 +161,10 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 				if not reset then
 					clear_coop_blind_base(self)
 				end
-				apply_coop_blind_score_scaling(self)
+				local uses_server_coop_target = apply_coop_blind_score_scaling(self)
 				if MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled() then
 					local blind_on_deck = G.GAME and G.GAME.blind_on_deck
-					if MP.is_all_boss_normal_scaling_enabled and MP.is_all_boss_normal_scaling_enabled() then
+					if MP.is_all_boss_normal_scaling_enabled and MP.is_all_boss_normal_scaling_enabled() and not uses_server_coop_target then
 						if blind_on_deck == "Small" then
 							self.chips = math.floor(self.chips * 0.5)
 						elseif blind_on_deck == "Big" then
@@ -211,16 +213,7 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 
 		if is_pvp_round then
 			self.pvp = true
-			local is_bye = MP.is_duel_bye_blind and MP.is_duel_bye_blind()
-			if is_bye then
-				local ante = (G.GAME and G.GAME.round_resets and (G.GAME.round_resets.blind_ante or G.GAME.round_resets.ante)) or 1
-				local mult = 2
-				local scaling = (G.GAME and G.GAME.starting_params and G.GAME.starting_params.ante_scaling) or 1
-				local get_amt = BALATRO.get_blind_amount or (type(get_blind_amount) == "function" and get_blind_amount)
-				self.chips = (get_amt and get_amt(ante) or 300) * mult * scaling
-				local num_fmt = number_format or (type(number_format) == "function" and number_format)
-				self.chip_text = num_fmt and num_fmt(self.chips) or tostring(self.chips)
-			elseif MP.UI and MP.UI.get_pvp_score_to_beat then
+			if MP.UI and MP.UI.get_pvp_score_to_beat then
 				local score_int, score_text = MP.UI.get_pvp_score_to_beat()
 				if score_int then
 					self.chips = (MP.INSANE_INT and MP.INSANE_INT.to_safe_number(score_int)) or 0

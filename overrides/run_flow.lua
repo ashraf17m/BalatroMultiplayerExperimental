@@ -73,6 +73,28 @@ local function is_cooperative_blind_already_cleared_locally()
 	return ok_compare and not target_is_greater
 end
 
+-- Offline replay has no server to decide the round, so the vanilla engine must
+-- resolve win/loss itself rather than forcing game_over=false (which turns every
+-- lost blind into a cash-out). A cooperative blind is cleared by the shared team
+-- score; that score is local chips + a non-negative teammate sync, so a team
+-- clear implies the local comparison passes and a team miss implies it fails.
+function MP.replay_end_round_game_over()
+	local coop = is_cooperative_server_blind()
+	local game_over
+	if coop and is_cooperative_blind_already_cleared_locally() then
+		game_over = false
+	else
+		game_over = to_big(G.GAME.chips) < to_big(G.GAME.blind.chips)
+	end
+	if MP.UTILS and MP.UTILS.trace_gameplay then
+		MP.UTILS.trace_gameplay("replay", "end_round_decision", {
+			game_over = game_over, chips = G.GAME.chips,
+			blind_chips = G.GAME.blind and G.GAME.blind.chips, coop = coop,
+		})
+	end
+	return game_over
+end
+
 local function is_cooperative_round_ended()
 	if not MP.GAME then
 		return false
@@ -80,7 +102,11 @@ local function is_cooperative_round_ended()
 	if MP.GAME.end_coop_blind then
 		return true
 	end
-	if is_team_cooperative_blind() and is_cooperative_blind_already_cleared_locally() then
+	-- Offline replay has no server to raise end_coop_blind, so resolve cooperative
+	-- blinds from the reconstructed shared score (local chips + teammate ENEMY_INFO).
+	-- The local-clear check self-guards to cooperative contexts, so other modes are unaffected.
+	if (is_team_cooperative_blind() or (MP.REPLAY and MP.REPLAY.is_playing))
+		and is_cooperative_blind_already_cleared_locally() then
 		return true
 	end
 	return false
@@ -425,6 +451,10 @@ local update_hand_played_ref = Game.update_hand_played
 function Game:update_hand_played(dt)
 	if not should_use_server_resolved_hand_played_flow() then
 		update_hand_played_ref(self, dt)
+		-- Replay scores locally via the vanilla engine; just unmask the display.
+		if MP.REPLAY and MP.REPLAY.is_playing and MP.GAME then
+			MP.GAME.force_zero_round_score = false
+		end
 		return
 	end
 
@@ -462,7 +492,7 @@ end
 
 local function fail_current_round_if_needed()
 	if not should_force_current_round_failure() then
-		return false
+		return
 	end
 
 	trace_runtime_event("run_flow.fail_round_send", { blind_chips = G.GAME.blind.chips, chips = G.GAME.chips, hands_played = G.GAME.current_round.hands_played, survival_final_life = is_survival_final_life() })
@@ -471,7 +501,6 @@ local function fail_current_round_if_needed()
 
 	mark_wait_for_enemy_furthest_blind_if_available()
 	MP.ACTIONS.fail_round(G.GAME.current_round.hands_played)
-	return false
 end
 
 local function should_wait_for_enemy_furthest_blind()
@@ -575,9 +604,7 @@ function Game:update_new_round(dt)
 		})
 	end
 	if should_use_multiplayer_new_round_flow() then
-		if fail_current_round_if_needed() then
-			return
-		end
+		fail_current_round_if_needed()
 
 		-- Spectator simulates this client's round-end, not a wait for
 		-- another player. Survival / coop "wait for enemy" would freeze

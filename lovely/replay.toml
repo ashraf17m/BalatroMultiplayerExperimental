@@ -1,0 +1,34 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+priority = 2147483600
+
+# Screen-wipe events survive EventManager:clear_queue(). A repeated or interrupted
+# transition can therefore run a delayed callback after another callback has
+# already removed G.screenwipe. These guards match the newer multiplayer's fix.
+[[patches]]
+[patches.pattern]
+target = "functions/button_callbacks.lua"
+pattern = "      G.screenwipe.children.particles.max = 0"
+position = "before"
+payload = "      if not G.screenwipe then return true end"
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "functions/button_callbacks.lua"
+pattern = "      if G.screenwipecard then G.screenwipecard:start_dissolve({G.C.BLACK, G.C.ORANGE,G.C.GOLD, G.C.RED}) end"
+position = "before"
+payload = "      if not G.screenwipe then return true end"
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "functions/button_callbacks.lua"
+pattern = "      G.screenwipe.children.particles:remove()"
+position = "before"
+payload = "      if not G.screenwipe then return true end"
+match_indent = true
+times = 1

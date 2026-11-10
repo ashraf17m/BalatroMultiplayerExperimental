@@ -59,8 +59,10 @@ MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.run_runtime.start_r
 		if not (run_args and run_args.savetext) then
 			G.sort_id = 0
 		end
+		-- Replay restores the recorded ruleset into LOBBY.config but has no lobby code, so
+		-- get_active_ruleset() reports nil; fall back to it or LoadReworks resets pools to vanilla.
 		local active_ruleset = MP.get_active_ruleset and MP.get_active_ruleset()
-			or (MP.LOBBY.code and MP.LOBBY.config.ruleset)
+			or (run_args and run_args.mp_canonical_replay and MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.ruleset)
 			or nil
 		MP.LoadReworks(active_ruleset)
 	end,

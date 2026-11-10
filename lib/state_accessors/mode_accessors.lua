@@ -1,11 +1,17 @@
 local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or {}
 
+-- Offline replay restores lobby config but never a lobby code; match rules must
+-- still key off the recorded config so RNG keys and round targets agree.
+function MP.in_match_context()
+	return (MP.LOBBY and MP.LOBBY.code) or (MP.REPLAY and MP.REPLAY.is_playing)
+end
+
 function MP.should_use_the_order()
-	return MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.the_order and MP.LOBBY.code
+	return MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.the_order and MP.in_match_context()
 end
 
 function MP.is_major_league_ruleset()
-	return MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.ruleset == "ruleset_mp_majorleague" and MP.LOBBY.code
+	return MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.ruleset == "ruleset_mp_majorleague" and MP.in_match_context()
 end
 
 function MP.is_ffa_mode()
@@ -247,7 +253,7 @@ local function get_coop_effective_ante(ante)
 end
 
 local function get_coop_blind_multiplier(ante, custom_count)
-	local target_multiplier, start_multiplier, per_player = get_coop_target_multiplier(custom_count)
+	local target_multiplier, start_multiplier = get_coop_target_multiplier(custom_count)
 	if target_multiplier <= 1 and start_multiplier <= 1 then
 		return 1
 	end

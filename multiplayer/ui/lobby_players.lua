@@ -593,11 +593,16 @@ end
 function ROW_LAYOUT.create_score_text_lane(spec)
 	local shared = MP.UI and MP.UI.PLAYERS_HUD_SHARED or {}
 	local minw = spec.minw
+	if spec.score_display and spec.scale then
+		-- Keep the score at the row's text size; the shared label otherwise shrinks 6+ digit scores.
+		spec.score_display.small_scale = spec.scale
+	end
 	local score_node
 	if spec.show_stake_icon and shared.create_stake_score_box then
+		-- Leave room for the lane padding; at full width vanilla UIBox auto-fit compounds the text scale down.
 		score_node = shared.create_stake_score_box(
 			spec.text,
-			minw,
+			minw - 0.12,
 			spec.scale,
 			spec.text_colour,
 			spec.minh,
@@ -611,8 +616,7 @@ function ROW_LAYOUT.create_score_text_lane(spec)
 				spec.text,
 				spec.scale,
 				spec.text_colour,
-				nil,
-				math.max(0.6, (minw or 1) - 0.2)
+				nil
 			)
 			or {
 				n = G.UIT.T,

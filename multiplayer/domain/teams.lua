@@ -76,7 +76,8 @@ function TEAMS_DOMAIN.get_current_blind_row()
 end
 
 function TEAMS_DOMAIN.resolve_lobby_blinds_for_ante(ante)
-	if not (MP.LOBBY and MP.LOBBY.code and MP.LOBBY.config and MP.Gamemodes) then
+	local replay_context = MP.REPLAY and MP.REPLAY.is_playing
+	if not (MP.LOBBY and (MP.LOBBY.code or replay_context) and MP.LOBBY.config and MP.Gamemodes) then
 		return nil, nil, nil, {}
 	end
 

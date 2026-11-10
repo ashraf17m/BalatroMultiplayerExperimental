@@ -44,6 +44,14 @@ function MP.ante_based()
 	return G.GAME.round_resets.ante
 end
 
+-- Keep pack-variant rolls on the captured RNG chain so replay/spectator simulation agrees.
+function MP.pack_variant(seed_key)
+	if MP.in_match_context() then
+		return pseudorandom(pseudoseed(seed_key), 1, 2)
+	end
+	return math.random(1, 2)
+end
+
 function MP.order_round_based(ante_based)
 	if MP.should_use_the_order() then
 		return G.GAME.round_resets.ante .. (G.GAME.blind.config.blind.key or "")

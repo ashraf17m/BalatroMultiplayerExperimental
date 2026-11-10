@@ -3,19 +3,22 @@ MP.PLATFORM.HOOKS = MP.PLATFORM.HOOKS or {}
 
 local function get_hand_indices(highlighted_cards)
 	local indices = {}
+	local keys = {}
 	if not (G and G.hand and G.hand.cards and highlighted_cards) then
-		return indices
+		return indices, keys
 	end
 
 	for _, card in ipairs(highlighted_cards) do
 		for idx, hand_card in ipairs(G.hand.cards) do
 			if card == hand_card then
 				indices[#indices + 1] = idx
+				keys[#keys + 1] = (card.base and card.base.suit and card.base.id)
+					and (card.base.suit .. card.base.id) or nil
 				break
 			end
 		end
 	end
-	return indices
+	return indices, keys
 end
 
 -- Vanilla player discard clicks the discard button, so the first argument
@@ -480,9 +483,13 @@ MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.spectator.record_st
 MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "play_cards_from_highlighted", "mp.spectator.record_play_hand", {
 	before = function(ctx)
 		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
+			-- Mirror vanilla's rejection guard so a no-op click isn't recorded.
+			if G.play and G.play.cards[1] then
+				return
+			end
 			flush_tracked_reorders(true)
-			local indices = get_hand_indices(G.hand and G.hand.highlighted)
-			MP.RECORDER.record_play_hand(indices)
+			local indices, keys = get_hand_indices(G.hand and G.hand.highlighted)
+			MP.RECORDER.record_play_hand(indices, keys)
 		end
 	end,
 })
@@ -495,8 +502,16 @@ MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "discard_cards_from_highlighte
 		if not (MP.RECORDER and MP.RECORDER.is_recording and not is_spectating()) then
 			return
 		end
+		-- Mirror vanilla's highlighted-count guard so a no-op click isn't recorded.
+		local highlighted = G.hand and G.hand.highlighted
+		local limit = G.discard and G.discard.config and G.discard.config.card_limit
+		local in_play = (G.play and G.play.cards) and #G.play.cards or 0
+		if not (highlighted and limit) or math.min(#highlighted, limit - in_play) <= 0 then
+			return
+		end
 		flush_tracked_reorders(true)
-		MP.RECORDER.record_discard(get_hand_indices(G.hand and G.hand.highlighted))
+		local indices, keys = get_hand_indices(highlighted)
+		MP.RECORDER.record_discard(indices, keys)
 	end,
 })
 
@@ -588,7 +603,6 @@ MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "use_card", "mp.spectator.reco
 				local area_name = get_card_area_name(card.area)
 				local idx = get_card_index_in_area(card)
 				local card_key = (card.config and card.config.center and card.config.center.key) or (card.config and card.config.center_key) or (card.ability and card.ability.name)
-				local edition = card.edition and (card.edition.key or card.edition.type)
 				if area_name == "pack_cards" then
 					local target_area, target_indices, target_ids = capture_consumeable_targets()
 					MP.RECORDER.record_select_pack_card(idx, card_key, {

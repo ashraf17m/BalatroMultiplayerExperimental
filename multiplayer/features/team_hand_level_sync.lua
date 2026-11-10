@@ -129,23 +129,26 @@ function team_hand_level_sync.clear_pending_syncs()
 	pending_remote_syncs = {}
 end
 
-function team_hand_level_sync.handle_sync(data)
+function team_hand_level_sync.handle_sync(data, allow_spectator)
 	local hand = type(data) == "table" and data.hand or nil
 	local target_level = type(data) == "table" and parse_hand_level(data.level) or nil
 
 	if type(hand) ~= "string" or hand == "" or target_level == nil then
-		return
+		return false
 	end
 
-	local current_level = is_team_hand_level_sync_active() and get_hand_level(hand) or nil
+	local can_apply = is_team_hand_level_sync_active() or (allow_spectator and G and G.GAME and G.GAME.hands)
+	local current_level = can_apply and get_hand_level(hand) or nil
 	if current_level == nil then
-		pending_remote_syncs[hand] = data
-		return
+		if not allow_spectator then
+			pending_remote_syncs[hand] = data
+		end
+		return false
 	end
 
 	local delta = calculate_hand_level_delta(target_level, current_level)
 	if delta == nil then
-		return
+		return true
 	end
 
 	local should_animate = not not (type(data) == "table" and data.playerId and data.playerId ~= "SERVER")
@@ -165,6 +168,7 @@ function team_hand_level_sync.handle_sync(data)
 			sendWarnMessage("Failed to apply teammate hand level sync: " .. tostring(err), "MULTIPLAYER")
 		end
 	end
+	return ok
 end
 
 -- Team hand-level host hooks now live in `overrides/team_hand_level_sync.lua`.

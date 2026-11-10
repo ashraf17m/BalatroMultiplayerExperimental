@@ -1166,6 +1166,7 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 	local summary_display = end_game_view and end_game_view.summary_display or {}
 	local screen_style = get_end_game_screen_style(has_won)
 	local is_coop_win = not not (screen_style.win_like and MP.is_coop_run and MP.is_coop_run())
+	local is_replay = not not (MP.REPLAY and MP.REPLAY.is_playing)
 
 	if is_coop_win and MP.GAME then
 		MP.GAME.is_coop_ante8_win = true
@@ -1311,7 +1312,17 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 												config = { align = "cm", minh = 0.4, minw = 0.1 },
 												nodes = {},
 											},
-											(not screen_style.win_like and MP.is_mp_or_ghost and MP.is_mp_or_ghost()) and UIBox_button({
+											is_replay and UIBox_button({
+												id = "mp_replay_leave_button",
+												button = "mp_replay_leave",
+												label = { "Leave replay" },
+												colour = G.C.RED,
+												minw = 2.5,
+												maxw = 2.5,
+												minh = 1,
+												focus_args = { nav = "wide", snap_to = true },
+											}) or nil,
+											(not is_replay and not screen_style.win_like and MP.is_mp_or_ghost and MP.is_mp_or_ghost()) and UIBox_button({
 												id = "mp_spectate_match_button",
 												button = "mp_spectate_match",
 												label = { localize("b_spectate_match") },
@@ -1321,7 +1332,7 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 												minh = 0.8,
 												focus_args = { nav = "wide" },
 											}) or nil,
-											is_coop_win and UIBox_button({
+											(not is_replay and is_coop_win) and UIBox_button({
 												id = "mp_endless_mode_button",
 												button = "mp_end_game_endless_mode",
 												label = { localize("b_endless") },
@@ -1331,7 +1342,7 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 												minh = 1,
 												focus_args = { nav = "wide", snap_to = true },
 											}) or nil,
-											UIBox_button({
+											not is_replay and UIBox_button({
 												id = "from_game_won",
 												button = "mp_end_game_return_to_lobby",
 												label = { localize("b_return_lobby") },
@@ -1339,15 +1350,15 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 												maxw = 2.5,
 												minh = 1,
 												focus_args = { nav = "wide", snap_to = not is_coop_win },
-											}),
-											UIBox_button({
+											}) or nil,
+											not is_replay and UIBox_button({
 												button = "mp_end_game_leave_lobby",
 												label = { localize("b_leave_lobby") },
 												minw = 2.5,
 												maxw = 2.5,
 												minh = 1,
 												focus_args = { nav = "wide" },
-											}),
+											}) or nil,
 										},
 									},
 								},
@@ -1566,13 +1577,13 @@ end)
 -- ----------------------------------------------------------------------------
 local create_UIBox_game_over_ref = create_UIBox_game_over
 function create_UIBox_game_over()
-	if not MP.LOBBY.code then return create_UIBox_game_over_ref() end
+	if not (MP.LOBBY.code or (MP.REPLAY and MP.REPLAY.is_playing)) then return create_UIBox_game_over_ref() end
 	return MP.UI.create_UIBox_mp_game_end(false)
 end
 
 local create_UIBox_win_ref = create_UIBox_win
 function create_UIBox_win()
-	if not MP.LOBBY.code then return create_UIBox_win_ref() end
+	if not (MP.LOBBY.code or (MP.REPLAY and MP.REPLAY.is_playing)) then return create_UIBox_win_ref() end
 	return MP.UI.create_UIBox_mp_game_end(true)
 end
 

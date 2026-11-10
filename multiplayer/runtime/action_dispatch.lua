@@ -199,7 +199,7 @@ function action_dispatch.build_protocol_v2_lobby_routes()
 end
 
 function action_dispatch.build_protocol_v2_match_routes()
-	local route_noargs, route_field, route_fields, route_action = get_route_helpers()
+	local route_noargs, _, route_fields, route_action = get_route_helpers()
 
 	return {
 		[build_protocol_route_key("match", "startGame", MATCH_STATE_SCHEMA_ID)] = route_action("handle_start_game"),
@@ -421,9 +421,5 @@ function action_dispatch.dispatch_parsed_action(parsed_action)
 	return false
 end
 
-MP.NETWORKING_INTERNAL.route_noargs = action_dispatch.route_noargs
-MP.NETWORKING_INTERNAL.route_field = action_dispatch.route_field
-MP.NETWORKING_INTERNAL.route_fields = action_dispatch.route_fields
-MP.NETWORKING_INTERNAL.route_action = action_dispatch.route_action
 MP.NETWORKING_INTERNAL.rebuild_action_routes = action_dispatch.rebuild_action_routes
 MP.NETWORKING_INTERNAL.dispatch_parsed_action = action_dispatch.dispatch_parsed_action

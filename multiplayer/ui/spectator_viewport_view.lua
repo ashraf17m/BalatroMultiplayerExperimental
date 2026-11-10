@@ -288,6 +288,7 @@ local function isolate_spectator_input()
 			if
 				box ~= G.mp_spectator_bar
 				and box ~= G.mp_spectator_bar_arrows
+				and box ~= G.mp_replay_bar
 				and box ~= G.HUD
 				and not is_deck_inspect_ui(box)
 			then
@@ -302,7 +303,7 @@ local function isolate_spectator_input()
 			end
 		end
 	end
-	for _, bar in ipairs({ G.mp_spectator_bar, G.mp_spectator_bar_arrows, debugger_overlay, G.HUD }) do
+	for _, bar in ipairs({ G.mp_spectator_bar, G.mp_spectator_bar_arrows, G.mp_replay_bar, debugger_overlay, G.HUD }) do
 		if bar and bar.states then
 			for _, state_name in ipairs(INTERACTABLE_STATES) do
 				local state = bar.states[state_name]
@@ -335,14 +336,17 @@ if MP.GAME_UPDATE_CYCLE and MP.GAME_UPDATE_CYCLE.register_after then
 	MP.GAME_UPDATE_CYCLE.register_after("mp.ui.spectator_viewport", function()
 		if MP.SPECTATOR and MP.SPECTATOR.is_spectating and G and G.STAGE == G.STAGES.RUN then
 			isolate_spectator_input()
-			if MP.SPECTATOR.flush_queued_watch then
-				MP.SPECTATOR.flush_queued_watch()
-			end
-			if MP.SPECTATOR.flush_pending_snapshot then
-				MP.SPECTATOR.flush_pending_snapshot()
-			end
-			if MP.SPECTATOR.ensure_target_valid then
-				MP.SPECTATOR.ensure_target_valid()
+			local offline_replay = MP.REPLAY and MP.REPLAY.is_playing
+			if not offline_replay then
+				if MP.SPECTATOR.flush_queued_watch then
+					MP.SPECTATOR.flush_queued_watch()
+				end
+				if MP.SPECTATOR.flush_pending_snapshot then
+					MP.SPECTATOR.flush_pending_snapshot()
+				end
+				if MP.SPECTATOR.ensure_target_valid then
+					MP.SPECTATOR.ensure_target_valid()
+				end
 			end
 			if MP.SPECTATOR.drain_pending_replay_actions then
 				MP.SPECTATOR.drain_pending_replay_actions()
@@ -354,7 +358,7 @@ if MP.GAME_UPDATE_CYCLE and MP.GAME_UPDATE_CYCLE.register_after then
 				MP.SPECTATOR.remove_stale_eval_surfaces()
 			end
 
-			if G.jokers or G.consumeables then
+			if not offline_replay and (G.jokers or G.consumeables) then
 				if not G.mp_spectator_bar or G.mp_spectator_bar.REMOVED then
 					MP.UI.show_spectator_viewport(MP.SPECTATOR.target_player_id, MP.SPECTATOR.target_username)
 				else

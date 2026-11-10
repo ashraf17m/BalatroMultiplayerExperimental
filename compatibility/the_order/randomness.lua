@@ -73,7 +73,9 @@ local function get_joker_pool_key(value)
 end
 
 function pseudorandom_element(_t, seed, args)
-	if MP.should_use_the_order() then
+	-- Without an explicit seed, vanilla's anonymous RNG stream is the only
+	-- deterministic continuation. Empty pools must also retain vanilla's nil result.
+	if seed ~= nil and MP.should_use_the_order() and next(_t) ~= nil then
 		local is_joker = false
 		for _, value in pairs(_t) do
 			if not get_joker_pool_key(value) then
@@ -94,7 +96,7 @@ function pseudorandom_element(_t, seed, args)
 				grouped_jokers[joker_key][#grouped_jokers[joker_key] + 1] = value
 			end
 
-			local true_seed = pseudorandom(seed or math.random())
+			local true_seed = pseudorandom(seed)
 			for key, cards in pairs(grouped_jokers) do
 				table.sort(cards, function(left, right)
 					return (left.sort_id or 0) < (right.sort_id or 0)

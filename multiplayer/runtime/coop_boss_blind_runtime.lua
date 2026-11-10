@@ -57,14 +57,14 @@ local function get_player_id()
 end
 
 local function is_same_seed_coop_enabled()
+	local replaying = MP.REPLAY and MP.REPLAY.is_playing
 	return MP.LOBBY
-		and MP.LOBBY.code
+		and (MP.LOBBY.code or replaying)
 		and MP.LOBBY.config
 		and MP.LOBBY.config.different_seeds ~= true
 		and MP.is_coop_lobby_type
 		and MP.is_coop_lobby_type()
-		and MP.ACTIONS
-		and MP.ACTIONS.coop_boss_blind
+		and (replaying or (MP.ACTIONS and MP.ACTIONS.coop_boss_blind))
 		and not ((G and (G.STATE == G.STATES.GAME_OVER or G.STATE == G.STATES.GAME_WIN) or false))
 end
 
@@ -109,12 +109,14 @@ local function record_local_boss(ante, boss_key)
 end
 
 local function send_boss_result(ante, boss_key)
+	if MP.REPLAY and MP.REPLAY.is_playing then return end
 	if is_same_seed_coop_enabled() and boss_key then
 		MP.ACTIONS.coop_boss_blind("result", ante, boss_key)
 	end
 end
 
 local function send_reroll_start()
+	if MP.REPLAY and MP.REPLAY.is_playing then return end
 	local ante = get_current_ante()
 	if is_same_seed_coop_enabled() and ante then
 		MP.ACTIONS.coop_boss_blind("start", ante)
@@ -240,9 +242,6 @@ local function clear_local_boss_ready()
 
 	if match_domain.reset_ready_blind_state then
 		match_domain.reset_ready_blind_state()
-	end
-	if match_domain.clear_next_blind_context then
-		match_domain.clear_next_blind_context()
 	end
 	if MP.ACTIONS and MP.ACTIONS.set_location then
 		MP.ACTIONS.set_location("loc_selecting")
@@ -537,6 +536,30 @@ function coop_boss.observe_current_boss()
 	if not state.remote_mirror_active and not state.applying_remote then
 		send_boss_result(ante, boss_key)
 	end
+end
+
+function coop_boss.can_apply_replay_update(update)
+	if not (MP.REPLAY and MP.REPLAY.is_playing) or type(update) ~= "table" or update.phase ~= "result" then
+		return true
+	end
+
+	local ante = tonumber(update.ante)
+	local revision = tonumber(update.revision) or 0
+	if revision > 0 and revision <= (state.last_result_revision or 0) then
+		return true
+	end
+	if not ante or not is_safe_boss_sync_context(ante) then
+		return false
+	end
+	if state.remote_mirror_active and tonumber(state.remote_mirror_ante) == ante then
+		return false
+	end
+	for _, queued_start in ipairs(state.pending_mirror_starts or {}) do
+		if tonumber(queued_start.revision) == revision then
+			return false
+		end
+	end
+	return true
 end
 
 function coop_boss.handle_server_update(update)

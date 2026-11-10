@@ -1027,10 +1027,6 @@ end
 -- ============================================================================
 
 
-local function get_match_lobby_info_runtime()
-	return MP.UI and MP.UI.get_match_lobby_info_runtime and MP.UI.get_match_lobby_info_runtime() or nil
-end
-
 local function mark_match_lobby_info_active(active)
 	local runtime = get_match_lobby_info_runtime()
 	if runtime then

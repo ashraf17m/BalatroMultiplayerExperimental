@@ -759,8 +759,6 @@ end
 -- Section 2: End Game Message Handlers & Network Serialization
 -- ==========================================================================
 
-local load_required_service = MP.UTILS.load_required_service
-
 local last_sent_summary_signature = nil
 
 local function get_true_flag_key(tbl)

@@ -50,7 +50,7 @@ local function build_tab_entries(ruleset_or_gamemode, is_banned_tab)
 	}
 
 	local function copy_list(key)
-		local lists = nil
+		local lists
 		if is_banned_tab then
 			lists = {
 				MP.DECK["BANNED_" .. string.upper(key)],
@@ -1273,7 +1273,7 @@ end
 
 function selection.build_ruleset_selection_options(initial_ruleset_key, options)
 	options = options or {}
-	local mode = selection.set_ruleset_selection_mode(options.mode)
+	selection.set_ruleset_selection_mode(options.mode)
 	local default_ruleset_key = initial_ruleset_key or MP.DEFAULT_LOBBY_CREATION_RULESET
 	if not (MP.Rulesets and MP.Rulesets[default_ruleset_key]) then
 		default_ruleset_key = MP.DEFAULT_LOBBY_CREATION_RULESET

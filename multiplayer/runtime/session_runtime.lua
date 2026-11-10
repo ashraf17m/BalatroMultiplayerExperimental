@@ -13,7 +13,7 @@ MP.RUNTIME_POLICY = {
 		minimum_version = "0.9",
 	},
 	smods = {
-		recommended_version = "26.829.0",
+		recommended_version = "26.1002.0",
 	},
 }
 
@@ -265,10 +265,6 @@ MP.CONNECTION_IDENTITY = MP.CONNECTION_IDENTITY or {}
 local connection_identity = MP.CONNECTION_IDENTITY
 local network_client_state = {}
 
-local function ensure_connection_session()
-	return connection_session
-end
-
 local function resend_identity_if_connected()
 	if
 		MP.LOBBY
@@ -322,29 +318,6 @@ function connection_identity.sync_blind_target_scale(scale)
 	return numeric_scale
 end
 
-function network_client_state.clear_reconnect_lobby_state()
-	local connection_session = ensure_connection_session()
-	if connection_session and connection_session.clear_reconnect_lobby_state then
-		return connection_session.clear_reconnect_lobby_state()
-	end
-end
-
-function network_client_state.get_reconnect_lobby_state()
-	local connection_session = ensure_connection_session()
-	if connection_session and connection_session.get_reconnect_lobby_state then
-		return connection_session.get_reconnect_lobby_state()
-	end
-
-	return nil, nil
-end
-
-function network_client_state.set_reconnect_lobby_state(token, code)
-	local connection_session = ensure_connection_session()
-	if connection_session and connection_session.set_reconnect_lobby_state then
-		return connection_session.set_reconnect_lobby_state(token, code)
-	end
-end
-
 function network_client_state.ensure_server_player_id(player_id, failure_message)
 	if player_id then
 		return true
@@ -354,9 +327,9 @@ function network_client_state.ensure_server_player_id(player_id, failure_message
 	return false
 end
 
-MP.NETWORKING_INTERNAL.clear_reconnect_lobby_state = network_client_state.clear_reconnect_lobby_state
-MP.NETWORKING_INTERNAL.get_reconnect_lobby_state = network_client_state.get_reconnect_lobby_state
-MP.NETWORKING_INTERNAL.set_reconnect_lobby_state = network_client_state.set_reconnect_lobby_state
+MP.NETWORKING_INTERNAL.clear_reconnect_lobby_state = connection_session.clear_reconnect_lobby_state
+MP.NETWORKING_INTERNAL.get_reconnect_lobby_state = connection_session.get_reconnect_lobby_state
+MP.NETWORKING_INTERNAL.set_reconnect_lobby_state = connection_session.set_reconnect_lobby_state
 MP.NETWORKING_INTERNAL.ensure_server_player_id = network_client_state.ensure_server_player_id
 
 

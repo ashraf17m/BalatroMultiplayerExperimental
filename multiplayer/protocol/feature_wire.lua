@@ -158,6 +158,14 @@ function MP.FEATURE_WIRE.build_spectator_action_stream_payload(action_data, step
 	})
 end
 
+function MP.FEATURE_WIRE.build_match_replay_checkpoint_payload(snapshot_data, step_index, position)
+	return build_feature_event("matchReplayCheckpoint", {
+		snapshotData = tostring(snapshot_data or ""),
+		stepIndex = normalize_non_negative_integer(step_index) or 0,
+		position = position == "initial" and "initial" or "before_action",
+	})
+end
+
 function MP.FEATURE_WIRE.build_spectator_watch_target_payload(target_player_id)
 	return build_feature_event("spectatorWatchTarget", {
 		targetPlayerId = tostring(target_player_id or ""),

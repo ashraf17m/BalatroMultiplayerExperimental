@@ -53,7 +53,7 @@ MP.CALCULATOR_LABELS = MP.CALCULATOR_LABELS or { text = "", button = "" }
 MP.EXPERIMENTAL = MP.EXPERIMENTAL or {}
 
 function MP.is_mp_or_ghost()
-	return not not (MP.LOBBY and MP.LOBBY.code)
+	return not not (MP.LOBBY and MP.LOBBY.code) or not not (MP.REPLAY and MP.REPLAY.is_playing)
 end
 
 local function load_platform_loader()
