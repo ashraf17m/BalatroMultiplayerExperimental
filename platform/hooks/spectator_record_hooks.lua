@@ -1,6 +1,10 @@
 MP.PLATFORM = MP.PLATFORM or {}
 MP.PLATFORM.HOOKS = MP.PLATFORM.HOOKS or {}
 
+if MP.PLATFORM.HOOKS.spectator_record_hooks_installed then
+	return true
+end
+
 local function get_hand_indices(highlighted_cards)
 	local indices = {}
 	local keys = {}
@@ -192,8 +196,12 @@ local function is_identity_order(order)
 	return true
 end
 
+local function is_recording_reorders()
+	return not not (MP.RECORDER and MP.RECORDER.is_recording) and not is_spectating()
+end
+
 local function remember_reorder_origin(area)
-	if not is_reorder_tracked_area(area) or reorder_origin[area] then
+	if not is_recording_reorders() or not is_reorder_tracked_area(area) or reorder_origin[area] then
 		return
 	end
 	reorder_origin[area] = copy_area_cards(area)
@@ -207,16 +215,17 @@ local function flush_area_reorder(area, keep_origin)
 	if not origin then
 		return
 	end
+	if not is_recording_reorders() then
+		reorder_origin[area] = nil
+		return
+	end
 	local order = permutation_from_origin(origin, area.cards)
 	if keep_origin then
 		reorder_origin[area] = copy_area_cards(area)
 	else
 		reorder_origin[area] = nil
 	end
-	if not (MP.RECORDER and MP.RECORDER.is_recording) or is_spectating() then
-		return
-	end
-	if MP.SPECTATOR and MP.SPECTATOR.is_executing_action then
+	if MP.REPLAY_EXECUTOR and MP.REPLAY_EXECUTOR.is_executing_action then
 		return
 	end
 	if not order or is_identity_order(order) then
@@ -233,80 +242,6 @@ local function flush_tracked_reorders(keep_origin)
 	flush_area_reorder(G.jokers, keep_origin)
 	flush_area_reorder(G.consumeables, keep_origin)
 end
-
--- Switch snapshots may skip local shop RNG so the captured offer can be
--- placed once. Live follow does not: cash-out / reroll must roll the seed.
-local function is_applying_switch_snapshot()
-	return is_spectating() and MP.SPECTATOR and MP.SPECTATOR.applying_snapshot
-end
-
-local function install_stream_shop_joker_hook()
-	if MP.PLATFORM.HOOKS.spectator_shop_create_hooked then
-		return
-	end
-	if type(create_card_for_shop) ~= "function" then
-		return
-	end
-	MP.HOOKS.register_method_hook(_G, "_G", "create_card_for_shop", "mp.spectator.stream_shop_jokers", {
-		before = function(ctx)
-			if not is_applying_switch_snapshot() then
-				return
-			end
-			local take = MP.SPECTATOR and MP.SPECTATOR.take_queued_shop_joker
-			local queue = MP.SPECTATOR and MP.SPECTATOR.shop_joker_queue
-			if take and queue and #queue > 0 then
-				ctx.skip_original = true
-				ctx.results = { n = 1, [1] = take(ctx.self) }
-			end
-		end,
-	})
-	MP.HOOKS.register_method_hook(CardArea, "CardArea", "emplace", "mp.spectator.skip_nil_shop_card", {
-		before = function(ctx)
-			local card = ctx.args and ctx.args[1]
-			if card then
-				return
-			end
-			if not is_applying_switch_snapshot() then
-				return
-			end
-			local area = ctx.self
-			if not G or (area ~= G.shop_jokers and area ~= G.shop_vouchers and area ~= G.shop_booster) then
-				return
-			end
-			ctx.skip_original = true
-			ctx.results = { n = 0 }
-		end,
-	})
-	MP.PLATFORM.HOOKS.spectator_shop_create_hooked = true
-end
-install_stream_shop_joker_hook()
-
--- On a switch snapshot, pre-build the shop UI so vanilla skips local RNG
--- spawn and the snapshot can place the real offer once. Live cash-out must
--- not do this — that shop has to roll from the shared seed.
-MP.HOOKS.register_method_hook(Game, "Game", "update_shop", "mp.spectator.shop_ui_without_local_rng", {
-	before = function()
-		install_stream_shop_joker_hook()
-		if not is_applying_switch_snapshot() then
-			return
-		end
-		if not G or G.STATE_COMPLETE or G.shop then
-			return
-		end
-		if not (G.UIDEF and G.UIDEF.shop and UIBox) then
-			return
-		end
-		G.shop = UIBox({
-			definition = G.UIDEF.shop(),
-			config = {
-				align = "tmi",
-				offset = { x = 0, y = G.ROOM.T.y + 11 },
-				major = G.hand,
-				bond = "Weak",
-			},
-		})
-	end,
-})
 
 if Tag and Tag.yep then
 	MP.HOOKS.register_method_hook(Tag, "Tag", "yep", "mp.spectator.tag_yep_nil_hud", {
@@ -372,22 +307,6 @@ if Tag and Tag.apply_to_run then
 			if is_spectating() and tag and tag.triggered then
 				ctx.skip_original = true
 				ctx.results = { n = 1, [1] = nil }
-				return
-			end
-			if not is_applying_switch_snapshot() then
-				return
-			end
-			local context = ctx.args and ctx.args[1]
-			local kind = context and context.type
-			if
-				kind == "shop_start"
-				or kind == "store_joker_create"
-				or kind == "store_joker_modify"
-				or kind == "voucher_add"
-				or kind == "shop_final_pass"
-			then
-				ctx.skip_original = true
-				ctx.results = { n = 1, [1] = nil }
 			end
 		end,
 	})
@@ -399,30 +318,28 @@ end
 -- Register hooks using MP.HOOKS to ensure they are hooked properly across lifecycle
 
 if Node and type(Node.set_offset) == "function" then
-	MP.HOOKS.register_method_hook(Node, "Node", "set_offset", "mp.spectator.record_reorder_drag_start", {
-		after = function(ctx, self)
-			if is_spectating() then
-				return
-			end
-			local offset_type = ctx.args and ctx.args[2]
-			if offset_type ~= "Click" then
-				return
-			end
+	local node_set_offset_ref = Node.set_offset
+	function Node:set_offset(point, offset_type)
+		node_set_offset_ref(self, point, offset_type)
+		if offset_type == "Click" and is_recording_reorders() then
 			remember_reorder_origin(self and self.area)
-		end,
-	})
+		end
+	end
 end
 
 if Node and type(Node.stop_drag) == "function" then
-	MP.HOOKS.register_method_hook(Node, "Node", "stop_drag", "mp.spectator.record_reorder_drag_end", {
-		after = function(ctx, self)
-			if is_spectating() then
-				reorder_origin[self and self.area] = nil
-				return
+	local node_stop_drag_ref = Node.stop_drag
+	function Node:stop_drag()
+		node_stop_drag_ref(self)
+		local area = self and self.area
+		if not is_recording_reorders() then
+			if area and reorder_origin[area] then
+				reorder_origin[area] = nil
 			end
-			flush_area_reorder(self and self.area, false)
-		end,
-	})
+			return
+		end
+		flush_area_reorder(area, false)
+	end
 end
 
 local function area_has_dragging_card(area)
@@ -442,21 +359,24 @@ end
 -- while a card is held. Node.stop_drag can be wrapped by other mods; this
 -- flush still sees the permutation after the drag ends.
 if CardArea and type(CardArea.align_cards) == "function" then
-	MP.HOOKS.register_method_hook(CardArea, "CardArea", "align_cards", "mp.spectator.record_joker_reorder", {
-		after = function(ctx, self)
-			if not is_reorder_tracked_area(self) then
-				return
+	local cardarea_align_cards_ref = CardArea.align_cards
+	function CardArea:align_cards()
+		cardarea_align_cards_ref(self)
+		if not is_recording_reorders() then
+			if next(reorder_origin) then
+				reorder_origin = {}
 			end
-			if is_spectating() then
-				return
-			end
-			if area_has_dragging_card(self) then
-				remember_reorder_origin(self)
-			else
-				flush_area_reorder(self, false)
-			end
-		end,
-	})
+			return
+		end
+		if not is_reorder_tracked_area(self) then
+			return
+		end
+		if area_has_dragging_card(self) then
+			remember_reorder_origin(self)
+		else
+			flush_area_reorder(self, false)
+		end
+	end
 end
 
 MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.spectator.record_start_run", {
@@ -482,6 +402,9 @@ MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.spectator.record_st
 
 MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "play_cards_from_highlighted", "mp.spectator.record_play_hand", {
 	before = function(ctx)
+		if ctx and ctx.skip_original then
+			return
+		end
 		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
 			-- Mirror vanilla's rejection guard so a no-op click isn't recorded.
 			if G.play and G.play.cards[1] then
@@ -622,45 +545,25 @@ MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "use_card", "mp.spectator.reco
 	end,
 })
 
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "skip_booster", "mp.spectator.record_skip_booster", {
-	before = function(ctx)
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			MP.RECORDER.record_skip_pack()
-		end
-	end,
-})
+local SIMPLE_RECORD_HOOKS = {
+	{ "skip_booster", "mp.spectator.record_skip_booster", "record_skip_pack" },
+	{ "reroll_shop", "mp.spectator.record_reroll_shop", "record_reroll_shop" },
+	{ "toggle_shop", "mp.spectator.record_toggle_shop", "record_toggle_shop" },
+	{ "evaluate_round", "mp.spectator.record_eval_context", "capture_eval_context" },
+	{ "cash_out", "mp.spectator.record_cash_out", "record_cash_out" },
+	{ "reroll_boss", "mp.spectator.record_reroll_boss", "record_reroll_boss" },
+}
 
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "reroll_shop", "mp.spectator.record_reroll_shop", {
-	before = function(ctx)
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			MP.RECORDER.record_reroll_shop()
-		end
-	end,
-})
-
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "toggle_shop", "mp.spectator.record_toggle_shop", {
-	before = function(ctx)
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			MP.RECORDER.record_toggle_shop()
-		end
-	end,
-})
-
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "evaluate_round", "mp.spectator.record_eval_context", {
-	before = function()
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			MP.RECORDER.capture_eval_context()
-		end
-	end,
-})
-
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "cash_out", "mp.spectator.record_cash_out", {
-	before = function(ctx)
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			MP.RECORDER.record_cash_out()
-		end
-	end,
-})
+for _, spec in ipairs(SIMPLE_RECORD_HOOKS) do
+	local fn_name, hook_id, recorder_method = spec[1], spec[2], spec[3]
+	MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", fn_name, hook_id, {
+		before = function()
+			if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
+				MP.RECORDER[recorder_method]()
+			end
+		end,
+	})
+end
 
 MP.HOOKS.register_method_hook(Card, "Card", "sell_card", "mp.spectator.record_sell_card", {
 	before = function(ctx, self)
@@ -673,31 +576,20 @@ MP.HOOKS.register_method_hook(Card, "Card", "sell_card", "mp.spectator.record_se
 	end,
 })
 
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "reroll_boss", "mp.spectator.record_reroll_boss", {
-	before = function(ctx)
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			MP.RECORDER.record_reroll_boss()
-		end
-	end,
-})
-
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "sort_hand_suit", "mp.spectator.record_sort_suit", {
-	before = function(ctx)
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			flush_tracked_reorders(false)
-			MP.RECORDER.record_sort_hand("suit")
-		end
-	end,
-})
-
-MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "sort_hand_value", "mp.spectator.record_sort_value", {
-	before = function(ctx)
-		if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
-			flush_tracked_reorders(false)
-			MP.RECORDER.record_sort_hand("value")
-		end
-	end,
-})
+for _, spec in ipairs({
+	{ "sort_hand_suit", "mp.spectator.record_sort_suit", "suit" },
+	{ "sort_hand_value", "mp.spectator.record_sort_value", "value" },
+}) do
+	local fn_name, hook_id, sort_kind = spec[1], spec[2], spec[3]
+	MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", fn_name, hook_id, {
+		before = function()
+			if MP.RECORDER and MP.RECORDER.is_recording and not is_spectating() then
+				flush_tracked_reorders(false)
+				MP.RECORDER.record_sort_hand(sort_kind)
+			end
+		end,
+	})
+end
 
 MP.PLATFORM.HOOKS.spectator_record_hooks_installed = true
 return true

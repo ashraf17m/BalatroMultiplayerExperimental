@@ -272,12 +272,12 @@ end
 
 local function cocktail_cfg_get()
 	local lobby_cocktail = content_runtime.get_lobby_deck_value("cocktail")
-	if lobby_cocktail then
+	if type(lobby_cocktail) == "string" and lobby_cocktail ~= "" then
 		return lobby_cocktail
 	end
 
-	local cfg = get_cocktail_config_table()
-	return cfg and cfg.cocktail or build_default_cocktail_config_string(collect_cocktail_deck_keys())
+	local decks = collect_cocktail_deck_keys()
+	return ensure_cocktail_config_string(decks) or build_default_cocktail_config_string(decks)
 end
 
 local function cocktail_cfg_readpos(pos, construct)

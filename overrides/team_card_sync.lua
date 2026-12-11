@@ -144,7 +144,7 @@ local function install_team_card_sync_hooks()
 
 	MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "play_cards_from_highlighted", "mp.team_card_sync.ensure_play_runtime", {
 		before = function(ctx)
-			if is_calculator_dry_run() then return end
+			if (ctx and ctx.skip_original) or is_calculator_dry_run() then return end
 			ensure_cards_can_be_played(G and G.hand and G.hand.highlighted)
 		end,
 	})

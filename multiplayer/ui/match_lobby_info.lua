@@ -401,7 +401,7 @@ end
 
 local function get_player_skips(enemy_state, is_self)
 	if is_self then
-		local local_skips = (G and G.GAME and G.GAME.skips or nil) or (G and G.GAME and G.GAME.skips)
+		local local_skips = G and G.GAME and G.GAME.skips or nil
 		return tonumber(local_skips) or 0
 	end
 	return tonumber(enemy_state and enemy_state.skips) or 0
@@ -564,7 +564,6 @@ ROW_VIEW_MODEL.build_match_lobby_player_row_model = build_match_lobby_player_row
 -- ============================================================================
 
 local ROW_LAYOUT = MP.UI.ROW_LAYOUT
-local ROW_VIEW_MODEL = MP.UI.PLAYER_ROW_VIEW_MODEL or {}
 
 local MATCH_LOBBY_INFO_PLAYERS_BODY_ID = "mp_match_lobby_info_players_body"
 local MATCH_LOBBY_INFO_TAB_CONTENTS_ID = "tab_contents"
@@ -597,41 +596,11 @@ local function get_players_page_size(player_count)
 	return MATCH_LOBBY_INFO_PLAYERS_SINGLE_PAGE_SIZE
 end
 
-local function get_players_page_count(player_count)
-	local page_size = get_players_page_size(player_count)
-	return math.max(1, math.ceil((tonumber(player_count) or 0) / page_size)), page_size
-end
-
-local function get_players_page()
-	local runtime = get_match_lobby_info_runtime()
-	return math.max(1, math.floor(tonumber(runtime and runtime.players_page) or 1))
-end
-
-local function set_players_page(page)
-	local runtime = get_match_lobby_info_runtime()
-	if runtime then
-		runtime.players_page = math.max(1, math.floor(tonumber(page) or 1))
-	end
-end
-
-local function clamp_players_page(page_count)
-	local page = math.min(get_players_page(), page_count)
-	set_players_page(page)
-	return page
-end
-
-local function wrap_players_page(page, page_count)
-	if page_count <= 1 then
-		return 1
-	end
-	return ((page - 1) % page_count) + 1
-end
-
 local function build_players_layout(lobby_context)
 	local sorted_players = get_match_lobby_sorted_players(lobby_context)
 	local player_count = #sorted_players
-	local page_count, page_size = get_players_page_count(player_count)
-	local page = clamp_players_page(page_count)
+	local page_count, page_size = MP.UI.UTILS.get_page_count(player_count, get_players_page_size(player_count))
+	local page = MP.UI.UTILS.clamp_runtime_page(get_match_lobby_info_runtime(), page_count)
 	local first_index = ((page - 1) * page_size) + 1
 	local last_index = player_count > 0 and math.min(player_count, first_index + page_size - 1) or 0
 	local row_count = last_index >= first_index and (last_index - first_index + 1) or 0
@@ -652,8 +621,12 @@ end
 local function change_match_lobby_info_players_page(delta)
 	local lobby_context = MP.get_lobby_state_context and MP.get_lobby_state_context() or {}
 	local sorted_players = get_match_lobby_sorted_players(lobby_context)
-	local page_count = get_players_page_count(#sorted_players)
-	set_players_page(wrap_players_page(get_players_page() + delta, page_count))
+	local page_count = MP.UI.UTILS.get_page_count(#sorted_players, get_players_page_size(#sorted_players))
+	local runtime = get_match_lobby_info_runtime()
+	MP.UI.UTILS.set_runtime_page(
+		runtime,
+		MP.UI.UTILS.wrap_page(MP.UI.UTILS.get_runtime_page(runtime) + delta, page_count)
+	)
 
 	if MP.UI and MP.UI.request_match_lobby_info_refresh then
 		return MP.UI.request_match_lobby_info_refresh()
@@ -670,7 +643,7 @@ G.FUNCS.mp_match_lobby_info_players_next_page = function()
 end
 
 function MP.UI.reset_match_lobby_info_players_page()
-	set_players_page(1)
+	MP.UI.UTILS.set_runtime_page(get_match_lobby_info_runtime(), 1)
 end
 
 G.FUNCS.kick_player_match = function(e)
@@ -751,49 +724,14 @@ local function create_match_lobby_player_rows(lobby_context)
 end
 
 local function create_match_lobby_players_pager(page, page_count)
-	if page_count <= 1 then
-		return nil
-	end
-
-	return {
-		n = G.UIT.R,
-		config = { align = "cm", padding = 0.02, colour = G.C.CLEAR },
-		nodes = {
-			ROW_LAYOUT.create_button_from_spec({
-				label = "<",
-				button = "mp_match_lobby_info_players_prev_page",
-				minw = 0.52,
-				minh = 0.34,
-				scale = 0.38,
-				colour = G.C.RED,
-			}),
-			{ n = G.UIT.B, config = { w = 0.08, h = 0.01 } },
-			{
-				n = G.UIT.C,
-				config = { align = "cm", minw = 1.0, padding = 0.02, colour = G.C.CLEAR },
-				nodes = {
-					{
-						n = G.UIT.T,
-						config = {
-							text = tostring(page) .. "/" .. tostring(page_count),
-							scale = 0.35,
-							colour = G.C.UI.TEXT_LIGHT,
-							shadow = true,
-						},
-					},
-				},
-			},
-			{ n = G.UIT.B, config = { w = 0.08, h = 0.01 } },
-			ROW_LAYOUT.create_button_from_spec({
-				label = ">",
-				button = "mp_match_lobby_info_players_next_page",
-				minw = 0.52,
-				minh = 0.34,
-				scale = 0.38,
-				colour = G.C.GREEN,
-			}),
-		},
-	}
+	return MP.UI.UTILS.create_pager({
+		page = page,
+		page_count = page_count,
+		prev_button = "mp_match_lobby_info_players_prev_page",
+		next_button = "mp_match_lobby_info_players_next_page",
+		use_row_layout = true,
+		button_shadow = false,
+	})
 end
 
 local function create_match_lobby_players_body_definition()
@@ -996,7 +934,11 @@ function MP.UI.create_UIBox_settings()
 
 	append_settings_toggle_rows(nodes, Disableable_Toggle, SETTING_TOGGLE_SPECS)
 
-	if MP.is_group_lobby_type and MP.is_group_lobby_type(MP.LOBBY and MP.LOBBY.lobby_type) then
+	if
+		MP.is_group_lobby_type
+		and MP.is_group_lobby_type(MP.LOBBY and MP.LOBBY.lobby_type)
+		and not (MP.is_coop_run and MP.is_coop_run())
+	then
 		nodes[#nodes + 1] = create_settings_value_row("b_beat_average_mode", get_scoring_rule_label())
 	end
 

@@ -6,14 +6,25 @@ priority = 2147483600
 [[patches]]
 [patches.pattern]
 target = 'functions/UI_definitions.lua'
+pattern = '''local customize = nil'''
+position = 'after'
+payload = '''local unstuck_button, return_to_lobby, leave_lobby, coop_save = nil, nil, nil, nil'''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = 'functions/UI_definitions.lua'
 pattern = '''main_menu = UIBox_button{ label = {localize('b_main_menu')}, button = "go_to_menu", minw = 5}'''
 position = 'after'
 payload = '''MP.COOP_SAVE = MP.COOP_SAVE or {}
 MP.COOP_SAVE.button_label = MP.COOP_SAVE.button_label or "Save"
-unstuck_button = UIBox_button{ label = {localize('b_unstuck')}, button = "mp_unstuck", minw = 5}
-return_to_lobby = UIBox_button{ label = {localize('b_return_lobby')}, button = "mp_return_to_lobby", minw = 5}
-leave_lobby = UIBox_button{ label = {localize('b_leave_lobby')}, button = "lobby_leave", minw = 5}
-coop_save = UIBox_button{ id = "mp_coop_save_button", label = {MP.COOP_SAVE.button_label}, button = "mp_coop_save_run", minw = 5}'''
+if MP.LOBBY and MP.LOBBY.code then
+	unstuck_button = UIBox_button{ label = {localize('b_unstuck')}, button = "mp_unstuck", minw = 5}
+	return_to_lobby = UIBox_button{ label = {localize('b_return_lobby')}, button = "mp_return_to_lobby", minw = 5}
+	leave_lobby = UIBox_button{ label = {localize('b_leave_lobby')}, button = "lobby_leave", minw = 5}
+	coop_save = UIBox_button{ id = "mp_coop_save_button", label = {MP.COOP_SAVE.button_label}, button = "mp_coop_save_run", minw = 5}
+end'''
 match_indent = true
 times = 1
 

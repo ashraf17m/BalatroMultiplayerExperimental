@@ -41,7 +41,7 @@ local function parse_hand_level(level)
 	return nil
 end
 
-local function calculate_hand_level_delta(target_level, current_level)
+local function calculate_hand_level_delta(target_level, current_level, allow_downgrade)
 	if target_level == nil or current_level == nil then
 		return nil
 	end
@@ -49,18 +49,22 @@ local function calculate_hand_level_delta(target_level, current_level)
 	-- Fast path: standard numbers
 	if type(target_level) == "number" and type(current_level) == "number" then
 		local delta = target_level - current_level
-		if delta > 0 then
+		if delta > 0 or (allow_downgrade and delta ~= 0) then
 			return delta
 		end
-		return nil -- Monotonic: do not downlevel or no-op
+		return nil
 	end
 
 	-- Talisman / BigNumber path
 	if type(to_big) == "function" then
-		local ok, is_greater = pcall(function()
-			return to_big(target_level) > to_big(current_level)
+		local ok, diff_sign = pcall(function()
+			local t = to_big(target_level)
+			local c = to_big(current_level)
+			if t > c then return 1 end
+			if allow_downgrade and t ~= c then return -1 end
+			return 0
 		end)
-		if ok and is_greater then
+		if ok and diff_sign ~= 0 then
 			local sub_ok, diff = pcall(function()
 				return to_big(target_level) - to_big(current_level)
 			end)
@@ -74,7 +78,7 @@ local function calculate_hand_level_delta(target_level, current_level)
 	local ok, delta = pcall(function()
 		return target_level - current_level
 	end)
-	if ok and type(delta) == "number" and delta > 0 then
+	if ok and type(delta) == "number" and (delta > 0 or (allow_downgrade and delta ~= 0)) then
 		return delta
 	end
 
@@ -146,12 +150,11 @@ function team_hand_level_sync.handle_sync(data, allow_spectator)
 		return false
 	end
 
-	local delta = calculate_hand_level_delta(target_level, current_level)
+	local should_animate = not not (type(data) == "table" and data.playerId and data.playerId ~= "SERVER")
+	local delta = calculate_hand_level_delta(target_level, current_level, should_animate)
 	if delta == nil then
 		return true
 	end
-
-	local should_animate = not not (type(data) == "table" and data.playerId and data.playerId ~= "SERVER")
 
 	is_applying_remote_change = true
 	local ok, err = pcall(level_up_hand, nil, hand, not should_animate, delta)

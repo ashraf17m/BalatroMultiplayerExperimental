@@ -51,10 +51,12 @@ if MP.PLATFORM.SMODS.is_mod_loadable("JokerDisplay") then
 			},
 			extra_config = { colour = G.C.GREEN, scale = 0.3 },
 			calc_function = function(card)
+				local numerator, denominator =
+					MP.PLATFORM.SMODS.get_probability_vars(card, 1, card.ability.extra.odds, "j_mp_lets_go_gambling")
 				card.joker_display_values.odds = localize({
 					type = "variable",
 					key = "jdis_odds",
-					vars = { (G.GAME and G.GAME.probabilities.normal or 1), card.ability.extra.odds },
+					vars = { numerator, denominator },
 				})
 			end,
 		}

@@ -8,19 +8,6 @@ local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 -- has no run of their own, so persisting the spectated board into the local
 -- profile is wrong at best and can error mid-event (which kills the queued
 -- chain that materializes the eval screen, leaving a blank board).
--- SMODS's handle_card_limit compares card_limits.old_slots with <, but a
--- snapshot-rebuilt hand can leave old_slots nil until the next limit
--- sync. Hanged Man deleting 2 cards then triggers that compare and
--- crashes. This hook makes the compare nil-safe live, fixing the
--- already-broken current game without waiting for the next snapshot.
-MP.HOOKS.register_method_hook(CardArea, "CardArea", "update", "mp.spectator.init_card_limits", {
-	before = function(ctx, self)
-		if self and self.config and self.config.card_limits and self.config.card_limits.old_slots == nil then
-			self.config.card_limits.old_slots = self.config.card_limits.total_slots or self.config.card_limit or 0
-		end
-	end,
-})
-
 local save_run_ref = save_run
 function save_run(...)
 	if SPECTATOR.is_spectating then
@@ -68,8 +55,7 @@ end
 function SPECTATOR.get_spectatable_players()
 	local spectatable = {}
 	local players = MP.LOBBY and MP.LOBBY.players or {}
-	local self_id = (G and G.MP_ID)
-		or (MP.LOBBY and MP.LOBBY.client and (MP.LOBBY.client.id or MP.LOBBY.client.player_id))
+	local self_id = G and G.MP_ID or nil
 
 	for _, player in ipairs(players) do
 		local is_spec = MP.is_spectator_player(player)
@@ -101,11 +87,21 @@ local SAFE_REMOVED_BOOSTER = {
 	alignment = { offset = {} },
 }
 
+local function safe_remove(obj)
+	if obj and obj.remove then
+		pcall(obj.remove, obj)
+	end
+end
+
+local function safe_call(fn, ...)
+	if fn then
+		pcall(fn, ...)
+	end
+end
+
 local function remove_ui_box_safely(box_field)
 	if G and G[box_field] then
-		pcall(function()
-			G[box_field]:remove()
-		end)
+		safe_remove(G[box_field])
 		if box_field == "booster_pack" then
 			G.booster_pack = SAFE_REMOVED_BOOSTER
 			if G.E_MANAGER and G.E_MANAGER.add_event and Event then
@@ -130,25 +126,13 @@ end
 
 local function remove_named(name)
 	if G and G[name] then
-		pcall(function()
-			G[name]:remove()
-		end)
+		safe_remove(G[name])
 		G[name] = nil
 	end
 end
 
 local function is_booster_pack_state(state)
-	local states = G and G.STATES
-	if not states then
-		return false
-	end
-	state = tonumber(state) or state
-	return state == states.TAROT_PACK
-		or state == states.SPECTRAL_PACK
-		or state == states.STANDARD_PACK
-		or state == states.BUFFOON_PACK
-		or state == states.PLANET_PACK
-		or state == states.SMODS_BOOSTER_OPENED
+	return MP.CANONICAL_STATE and MP.CANONICAL_STATE.is_pack_state and MP.CANONICAL_STATE.is_pack_state(state) or false
 end
 
 -- Pack sparkles/stars keep easing after the UIBox is gone; skip_booster
@@ -164,22 +148,6 @@ local function teardown_pack_fx()
 	booster_obj = nil
 end
 
--- EventManager stores work in queues.base / unlock / etc. There is no
--- G.E_MANAGER.queue. Checking that made sim_busy always false.
-local function count_e_manager_events()
-	local queues = G and G.E_MANAGER and G.E_MANAGER.queues
-	if type(queues) ~= "table" then
-		return 0
-	end
-	local total = 0
-	for _, q in pairs(queues) do
-		if type(q) == "table" then
-			total = total + #q
-		end
-	end
-	return total
-end
-
 local function remove_attention_texts()
 	if not (G and G.I and G.I.UIBOX) then
 		return
@@ -187,9 +155,7 @@ local function remove_attention_texts()
 	for i = #G.I.UIBOX, 1, -1 do
 		local box = G.I.UIBOX[i]
 		if box and box.attention_text then
-			pcall(function()
-				box:remove()
-			end)
+			safe_remove(box)
 		end
 	end
 end
@@ -206,14 +172,10 @@ end
 local function ease_spectated_pack_background(state)
 	local center = opened_booster_center()
 	if center and type(center.ease_background_colour) == "function" then
-		pcall(function()
-			center:ease_background_colour()
-		end)
+		pcall(center.ease_background_colour, center)
 		return
 	end
-	if ease_background_colour_blind then
-		pcall(ease_background_colour_blind, state or (G and G.STATE))
-	end
+	safe_call(ease_background_colour_blind, state or (G and G.STATE))
 end
 
 -- Must run after the last clear_queue on a switch. Vanilla eases from
@@ -225,9 +187,7 @@ local function refresh_spectated_blind_backdrop(state)
 		ease_spectated_pack_background(state)
 		return
 	end
-	if ease_background_colour_blind then
-		pcall(ease_background_colour_blind, state)
-	end
+	safe_call(ease_background_colour_blind, state)
 end
 
 -- Pack-return is per snapshot/target. G.GAME.PACK_INTERRUPT survives a
@@ -235,8 +195,6 @@ end
 -- tick then rebuilds a shop onto whoever we switched to.
 local function clear_pack_return_latch()
 	SPECTATOR.pack_interrupt = nil
-	SPECTATOR.cached_pack_return_shop_cards = nil
-	SPECTATOR.cached_pack_return_round = nil
 	SPECTATOR._handling_pack_exit = nil
 	if G and G.GAME then
 		G.GAME.PACK_INTERRUPT = nil
@@ -264,9 +222,7 @@ local function teardown_spectated_overlays(opts)
 	remove_ui_box_safely("blind_select")
 	remove_ui_box_safely("blind_prompt_box")
 	if G.OVERLAY_MENU and G.OVERLAY_MENU.is_mp_end_game_overlay then
-		pcall(function()
-			G.OVERLAY_MENU:remove()
-		end)
+		safe_remove(G.OVERLAY_MENU)
 		G.OVERLAY_MENU = nil
 	end
 end
@@ -274,11 +230,8 @@ end
 -- Vanilla parks the plaque with set_blind(nil), which also clears the
 -- previous boss name so the room colour is no longer that blind.
 local function park_blind_hud()
-	if G and G.GAME and G.GAME.blind and G.GAME.blind.set_blind then
-		pcall(function()
-			G.GAME.blind:set_blind(nil, nil, true)
-		end)
-	end
+	local blind = G and G.GAME and G.GAME.blind
+	safe_call(blind and blind.set_blind, blind, nil, nil, true)
 end
 
 local function wipe_card_area(area)
@@ -287,11 +240,7 @@ local function wipe_card_area(area)
 	end
 	for i = #area.cards, 1, -1 do
 		local card = area.cards[i]
-		pcall(function()
-			if card and card.remove then
-				card:remove()
-			end
-		end)
+		safe_remove(card)
 	end
 	area.cards = {}
 	if area.highlighted then
@@ -339,6 +288,21 @@ local function reset_hands_to_base()
 		G.GAME.hands[name] = G.GAME.hands[name] or {}
 		for k, v in pairs(data) do
 			G.GAME.hands[name][k] = v
+		end
+	end
+end
+
+local function reset_draw_and_interrupt_state()
+	if SMODS then
+		SMODS.cards_to_draw = nil
+		SMODS.draw_queued = nil
+		SMODS.drawn_cards = nil
+	end
+	if G then
+		G.TAROT_INTERRUPT = nil
+		G.STATE_COMPLETE = false
+		if G.CONTROLLER and G.CONTROLLER.interrupt then
+			G.CONTROLLER.interrupt.focus = false
 		end
 	end
 end
@@ -400,11 +364,7 @@ local function reset_spectator_game_state()
 		if G.GAME.tags then
 			for i = #G.GAME.tags, 1, -1 do
 				local t = G.GAME.tags[i]
-				pcall(function()
-					if t and t.remove then
-						t:remove()
-					end
-				end)
+				safe_remove(t)
 			end
 		end
 		G.GAME.tags = {}
@@ -424,23 +384,10 @@ local function reset_spectator_game_state()
 
 	-- 5. Clear pending team hand level syncs
 	local team_hand_sync = MP.SYNC and MP.SYNC.TEAM_HAND_LEVEL
-	if team_hand_sync and team_hand_sync.clear_pending_syncs then
-		pcall(team_hand_sync.clear_pending_syncs)
-	end
+	safe_call(team_hand_sync and team_hand_sync.clear_pending_syncs)
 
 	-- 6. Clean SMODS draw globals & engine interrupts
-	if SMODS then
-		SMODS.cards_to_draw = nil
-		SMODS.draw_queued = nil
-		SMODS.drawn_cards = nil
-	end
-	if G then
-		G.TAROT_INTERRUPT = nil
-		G.STATE_COMPLETE = false
-		if G.CONTROLLER and G.CONTROLLER.interrupt then
-			G.CONTROLLER.interrupt.focus = false
-		end
-	end
+	reset_draw_and_interrupt_state()
 	clear_pack_return_latch()
 
 	-- 7. Unstick animation / state and reset hand text HUD
@@ -448,67 +395,7 @@ local function reset_spectator_game_state()
 		G.STATE = G.STATES.SELECTING_HAND
 		G.STATE_COMPLETE = false
 	end
-	if update_hand_text then
-		pcall(update_hand_text, { delay = 0 }, { mult = 0, StatusText = true, chips = 0, handname = "", level = "" })
-	end
-end
-
--- set_blind(silent=true) can leave delayed pop-in events queued that may be
--- wiped by clear_pending_game_events(). show_blind_hud_plaque guarantees
--- the HUD blind plaque, name, chip counter, and dollars are immediately visible at offset.y = 0.
-local function show_blind_hud_plaque()
-	if not (G and G.HUD_blind) then
-		return
-	end
-	if G.HUD_blind.alignment then
-		G.HUD_blind.alignment.offset = G.HUD_blind.alignment.offset or {}
-		G.HUD_blind.alignment.offset.y = 0
-	end
-	if G.HUD_blind.states then
-		G.HUD_blind.states.visible = true
-	end
-	local name_elem = G.HUD_blind.get_UIE_by_ID and G.HUD_blind:get_UIE_by_ID("HUD_blind_name")
-	if name_elem and name_elem.states then
-		name_elem.states.visible = true
-	end
-	local count_elem = G.HUD_blind.get_UIE_by_ID and G.HUD_blind:get_UIE_by_ID("HUD_blind_count")
-	if count_elem and count_elem.states then
-		count_elem.states.visible = true
-	end
-	local dollars_elem = G.HUD_blind.get_UIE_by_ID and G.HUD_blind:get_UIE_by_ID("dollars_to_be_earned")
-	if dollars_elem then
-		if dollars_elem.states then
-			dollars_elem.states.visible = true
-		end
-		if dollars_elem.parent and dollars_elem.parent.parent and dollars_elem.parent.parent.states then
-			dollars_elem.parent.parent.states.visible = true
-		end
-	end
-	if G.GAME and G.GAME.blind then
-		G.GAME.blind.dissolve = 0
-		G.GAME.blind.blind_set = true
-		if G.GAME.blind.children and G.GAME.blind.children.animatedSprite and G.GAME.blind.config and G.GAME.blind.config.blind then
-			pcall(function()
-				G.GAME.blind.children.animatedSprite:set_sprite_pos(G.GAME.blind.config.blind.pos or (G.P_BLINDS and G.P_BLINDS.bl_small and G.P_BLINDS.bl_small.pos))
-			end)
-		end
-	end
-	if G.HUD_blind.recalculate then
-		pcall(function()
-			G.HUD_blind:recalculate(false)
-		end)
-	end
-end
-
-local function should_show_blind_hud(state)
-	if not (G and G.STATES and state) then
-		return false
-	end
-	state = tonumber(state) or state
-	return state == G.STATES.SELECTING_HAND
-		or state == G.STATES.HAND_PLAYED
-		or state == G.STATES.DRAW_TO_HAND
-		or state == G.STATES.PLAY_TAROT
+	safe_call(update_hand_text, { delay = 0 }, { mult = 0, StatusText = true, chips = 0, handname = "", level = "" })
 end
 
 -- Skip-tag / shop packs can still be on screen when the stream already
@@ -544,65 +431,7 @@ local function clear_pending_game_events()
 	if G and G.GAME then
 		G.GAME.STOP_USE = 0
 	end
-	if SMODS then
-		SMODS.cards_to_draw = nil
-		SMODS.draw_queued = nil
-		SMODS.drawn_cards = nil
-	end
-	if G then
-		G.TAROT_INTERRUPT = nil
-		G.STATE_COMPLETE = false
-		if G.CONTROLLER and G.CONTROLLER.interrupt then
-			G.CONTROLLER.interrupt.focus = false
-		end
-	end
-end
-
-local function is_playing_round_state(state)
-	if not (G and G.STATES and state) then
-		return false
-	end
-	state = tonumber(state) or state
-	return state == G.STATES.SELECTING_HAND
-		or state == G.STATES.HAND_PLAYED
-		or state == G.STATES.DRAW_TO_HAND
-		or state == G.STATES.PLAY_TAROT
-		or state == G.STATES.ROUND_EVAL
-end
-
-local function apply_snapshot_hand_size(board_state)
-	if not (G and G.hand and G.hand.config) then
-		return
-	end
-	local limits = G.hand.config.card_limits
-	local base = tonumber(board_state.hand_size_base)
-		or (G.GAME.starting_params and tonumber(G.GAME.starting_params.hand_size))
-		or 8
-	local mod = tonumber(board_state.hand_size_mod)
-	local stamped = tonumber(board_state.hand_size)
-	if mod == nil then
-		if stamped then
-			mod = stamped - base
-		else
-			mod = 0
-		end
-	end
-	if limits then
-		limits.base = base
-		limits.mod = mod
-		limits.total_slots = (limits.extra_slots or 0) + base + mod
-		limits.display_slots = math.max(0, limits.total_slots)
-		limits.old_slots = limits.total_slots
-	end
-	G.hand.config.card_limit = stamped or (base + mod)
-	if G.GAME and G.GAME.round_resets then
-		local temp = tonumber(board_state.temp_handsize)
-		if temp and temp ~= 0 then
-			G.GAME.round_resets.temp_handsize = temp
-		else
-			G.GAME.round_resets.temp_handsize = nil
-		end
-	end
+	reset_draw_and_interrupt_state()
 end
 
 local function reset_inherited_round_latch()
@@ -617,14 +446,14 @@ local function reset_inherited_round_latch()
 	end
 end
 
-local function clear_pending_replay_state()
-	SPECTATOR.pending_replay_queue = {}
+function SPECTATOR.clear_pending_replay_state()
+	MP.REPLAY_EXECUTOR.clear()
 	SPECTATOR.pending_actions = {}
 	SPECTATOR.is_catching_up = false
 	SPECTATOR.last_applied_snapshot = nil
-	SPECTATOR.shop_joker_queue = nil
 	SPECTATOR.eval_hold = false
 end
+local clear_pending_replay_state = SPECTATOR.clear_pending_replay_state
 
 local CATCH_UP_TIMEOUT = 8
 
@@ -726,20 +555,13 @@ function SPECTATOR.remove_stale_eval_surfaces()
 		return
 	end
 
-	if G.round_eval then
-		pcall(function()
-			G.round_eval:remove()
-		end)
-		G.round_eval = nil
-	end
+	remove_ui_box_safely("round_eval")
 
 	if G.I.UIBOX then
 		for i = #G.I.UIBOX, 1, -1 do
 			local box = G.I.UIBOX[i]
 			if box ~= G.round_eval and not box.REMOVED and box.get_UIE_by_ID and box:get_UIE_by_ID("cash_out_button") then
-				pcall(function()
-					box:remove()
-				end)
+				safe_remove(box)
 			end
 		end
 	end
@@ -857,6 +679,7 @@ function SPECTATOR.start_spectating(target_player_id, username)
 	SPECTATOR.is_spectating = true
 	SPECTATOR.target_player_id = target_player_id
 	SPECTATOR.target_username = username or "Player"
+	SPECTATOR.last_target_player_id = target_player_id
 	SPECTATOR.current_step = 0
 	SPECTATOR.last_watch_sent_at = os.clock()
 	SPECTATOR.queued_watch = nil
@@ -867,9 +690,7 @@ function SPECTATOR.start_spectating(target_player_id, username)
 			tostring(target_player_id):sub(1, 8), tostring(username or "Player")))
 	end
 
-	if MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.rebuild_spectator_phantoms then
-		pcall(MP.NETWORKING_INTERNAL.rebuild_spectator_phantoms)
-	end
+	safe_call(MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.rebuild_spectator_phantoms)
 
 	if MP.RECORDER and MP.RECORDER.stop then
 		MP.RECORDER.stop()
@@ -918,9 +739,9 @@ function SPECTATOR.start_spectating(target_player_id, username)
 		MP.UI.refresh_lives_hud_binding({ force = true })
 	end
 
-	-- Mid-run spectating: resync through a live snapshot from the target.
+	-- Mid-run spectating: watch_target above already triggers a server snapshot push.
 	if G and G.STAGE == G.STAGES.RUN then
-		request_catch_up_snapshot(true)
+		request_catch_up_snapshot(false)
 	end
 
 end
@@ -929,7 +750,7 @@ function SPECTATOR.stop_spectating()
 	SPECTATOR.is_spectating = false
 	SPECTATOR.applying_snapshot = false
 	clear_pack_return_latch()
-	SPECTATOR.shop_joker_queue = nil
+	SPECTATOR.locked_centers = nil
 	SPECTATOR.locked_jokers = nil
 	SPECTATOR.queued_watch = nil
 	SPECTATOR.last_watch_sent_at = nil
@@ -970,498 +791,6 @@ local function get_card_area_by_name(area_name)
 	if area_name == "shop_vouchers" then return G.shop_vouchers end
 	if area_name == "pack_cards" then return G.pack_cards end
 	return nil
-end
-
--- Build a Card from a wire descriptor. Playing cards (suit/value present)
--- use the matching base card; jokers/consumables use the empty base with
--- their center. Returns an unemplaced card.
-local function build_card_from_info(info, area)
-	if not (G and info) then
-		return nil
-	end
-	local center_key = info.center_key or info.key
-	local center = (center_key and G.P_CENTERS and G.P_CENTERS[center_key]) or nil
-	local is_non_playing = center and center.set
-		and center.set ~= "Enhanced" and center.set ~= "Default"
-
-	local p_card
-	local use_center
-	if is_non_playing or not info.suit then
-		p_card = (G.P_CARDS and G.P_CARDS.empty) or {}
-		use_center = center or G.P_CENTERS.c_base
-	else
-		local suit_prefix = string.sub(info.suit, 1, 1)
-		local val_char = string.sub(tostring(info.value or "A"), 1, 1)
-		if tostring(info.value) == "10" then
-			val_char = "T"
-		end
-		p_card = (G.P_CARDS and G.P_CARDS[suit_prefix .. "_" .. val_char]) or G.P_CARDS.S_A
-		use_center = center or G.P_CENTERS.c_base
-	end
-
-	-- Shop boosters are 1.27× playing-card size (Game:update_shop /
-	-- SMODS.add_booster_to_shop). Building them at CARD_W makes packs look
-	-- like jokers after a spectator rebuild.
-	local card_w, card_h = G.CARD_W, G.CARD_H
-	if area == G.shop_booster or (center and center.set == "Booster") then
-		card_w, card_h = G.CARD_W * 1.27, G.CARD_H * 1.27
-	end
-
-	local extra = nil
-	if area == G.shop_jokers or area == G.shop_vouchers or area == G.shop_booster then
-		extra = { bypass_discovery_center = true, bypass_discovery_ui = true }
-	end
-	-- create_card spawns at the destination area, not (0,0). Cards created
-	-- at the origin lerp their VT down into the pack/hand and look dragged
-	-- from the top-left corner.
-	local spawn_x, spawn_y = 0, 0
-	if area and area.T then
-		spawn_x = area.T.x + (area.T.w or 0) / 2
-		spawn_y = area.T.y
-	end
-	local card = Card(spawn_x, spawn_y, card_w, card_h, p_card, use_center, extra)
-	if info.sort_id then
-		card.sort_id = tonumber(info.sort_id) or info.sort_id
-	end
-	if info.edition and card.set_edition then
-		local ed = info.edition
-		local ok = pcall(card.set_edition, card, ed, true)
-		if not ok and type(ed) == "string" and not string.find(ed, "^e_") then
-			pcall(card.set_edition, card, "e_" .. ed, true)
-		end
-	end
-	if info.seal and card.set_seal then
-		pcall(card.set_seal, card, info.seal, true)
-	end
-	if info.debuff and card.set_debuff then
-		pcall(card.set_debuff, card, true)
-	end
-	if info.cost then
-		card.cost = info.cost
-	end
-	return card
-end
-
-local function rebuild_area_cards(area, card_infos)
-	if not (G and area and area.cards and card_infos) then
-		return false
-	end
-	wipe_card_area(area)
-	-- Deck emplace inserts at index 1; walk captured order backwards so
-	-- cards[#] stays the draw pile (vanilla pops G.deck.cards[#]).
-	local start_i, end_i, step_i = 1, #card_infos, 1
-	if area == G.deck then
-		start_i, end_i, step_i = #card_infos, 1, -1
-	end
-	for i = start_i, end_i, step_i do
-		local card = build_card_from_info(card_infos[i], area)
-		if card then
-			-- Keep the target's team-sync id so later sync deltas resolve
-			-- against the rebuilt board instead of creating duplicates.
-			local info_id = card_infos[i].mp_card_id
-			if type(info_id) == "string" and info_id ~= "" then
-				card.mp_card_id = info_id
-				card.mp_synced_as_added = true
-			end
-			if area == G.deck then
-				card.facing = "back"
-				card.sprite_facing = "back"
-			end
-			if area == G.shop_booster and card.ability then
-				card.ability.booster_pos = i
-			end
-			area:emplace(card)
-		end
-	end
-	if area.align_cards then
-		pcall(area.align_cards, area)
-	end
-	if area.hard_set_cards then
-		pcall(area.hard_set_cards, area)
-	end
-	return true
-end
-
-local function refresh_playing_cards()
-	G.playing_cards = {}
-	G.playing_card = 0
-	for _, area in ipairs({ G.deck, G.hand, G.discard, G.play }) do
-		if area and area.cards then
-			for _, card in ipairs(area.cards) do
-				G.playing_card = G.playing_card + 1
-				card.playing_card = G.playing_card
-				G.playing_cards[#G.playing_cards + 1] = card
-			end
-		end
-	end
-end
-
-local function shop_card_lists_by_area(shop_cards)
-	local sparse = {
-		shop_jokers = {},
-		shop_vouchers = {},
-		shop_booster = {},
-	}
-	for _, item in ipairs(shop_cards) do
-		local area_name = item.area or "shop_jokers"
-		if sparse[area_name] then
-			local idx = tonumber(item.index) or (#sparse[area_name] + 1)
-			sparse[area_name][idx] = item
-		end
-	end
-	local packed = {}
-	for area_name, slots in pairs(sparse) do
-		local list = {}
-		local max_i = 0
-		for i, _ in pairs(slots) do
-			if type(i) == "number" and i > max_i then
-				max_i = i
-			end
-		end
-		for i = 1, max_i do
-			if slots[i] then
-				list[#list + 1] = slots[i]
-			end
-		end
-		packed[area_name] = list
-	end
-	return packed
-end
-
-function SPECTATOR.take_queued_shop_joker(area)
-	local queue = SPECTATOR.shop_joker_queue
-	if not (queue and #queue > 0) then
-		return nil
-	end
-	local info = table.remove(queue, 1)
-	local card = build_card_from_info(info, area or G.shop_jokers)
-	if card and create_shop_card_ui then
-		local shop_type = card.ability and card.ability.set or nil
-		pcall(create_shop_card_ui, card, shop_type, area or G.shop_jokers)
-	end
-	return card
-end
-
-local function clear_shop_area(area)
-	if not (area and area.cards) then
-		return
-	end
-	for i = #area.cards, 1, -1 do
-		pcall(function()
-			area.cards[i]:remove()
-		end)
-	end
-	area.cards = {}
-end
-
-local function copy_info_list(list)
-	local out = {}
-	if not list then
-		return out
-	end
-	for i, item in ipairs(list) do
-		out[i] = item
-	end
-	return out
-end
-
-local function pending_reroll_waiting()
-	for _, entry in ipairs(SPECTATOR.pending_replay_queue or {}) do
-		if entry.type == "REROLL_SHOP" then
-			return true
-		end
-	end
-	return false
-end
-
--- The snapshot is the authoritative board: every apply rebuilds all shop
--- rows from it. There is deliberately no "already matches" shortcut — a
--- sampled equality check silently skips legitimate stamps whenever any
--- un-compared attribute differs.
-
-local function apply_shop_card_extras(card, info)
-	if not (card and info) then
-		return
-	end
-	if info.sort_id then
-		card.sort_id = tonumber(info.sort_id) or info.sort_id
-	end
-	if info.edition and card.set_edition then
-		local ed = info.edition
-		local ok = pcall(card.set_edition, card, ed, true)
-		if not ok and type(ed) == "string" and not string.find(ed, "^e_") then
-			pcall(card.set_edition, card, "e_" .. ed, true)
-		end
-	end
-	if info.cost then
-		card.cost = info.cost
-	end
-end
-
-local function emplace_queued_shop_jokers(juice)
-	if not (G and G.shop_jokers and create_card_for_shop) then
-		return
-	end
-	local n = #(SPECTATOR.shop_joker_queue or {})
-	for _ = 1, n do
-		local card = create_card_for_shop(G.shop_jokers)
-		if card then
-			G.shop_jokers:emplace(card)
-			if juice then
-				pcall(function()
-					card:juice_up()
-				end)
-			end
-		end
-	end
-end
-
-local function spawn_shop_vouchers(infos)
-	if not (SMODS and SMODS.add_voucher_to_shop) then
-		return
-	end
-	for _, info in ipairs(infos or {}) do
-		if info.key then
-			local ok, card = pcall(SMODS.add_voucher_to_shop, info.key, true)
-			if ok then
-				apply_shop_card_extras(card, info)
-			end
-		end
-	end
-end
-
-local function spawn_shop_boosters(infos)
-	if not (SMODS and SMODS.add_booster_to_shop) then
-		return
-	end
-	for idx, info in ipairs(infos or {}) do
-		if info.key then
-			local ok, card = pcall(SMODS.add_booster_to_shop, info.key)
-			if ok and card then
-				apply_shop_card_extras(card, info)
-				if card.ability then
-					card.ability.booster_pos = info.index or idx
-				end
-			end
-		end
-	end
-end
-
--- Place the target's shop once, using the same constructors vanilla uses
--- (create_card_for_shop, SMODS.add_voucher_to_shop, SMODS.add_booster_to_shop).
--- Called from snapshots only — never from the viewport tick.
--- Called from snapshots only — never from the viewport tick.
-local function apply_stream_shop(shop_cards, round)
-	if not (G and shop_cards and #shop_cards > 0) then
-		return false
-	end
-	local packed = shop_card_lists_by_area(shop_cards)
-
-	if pending_reroll_waiting() then
-		-- A queued reroll will replace this offer; do not stamp it, and do
-		-- not leave the queue half-filled for later unhooked callers.
-		SPECTATOR.shop_joker_queue = {}
-		return true
-	end
-	if not (G.shop and G.shop_jokers) then
-		return false
-	end
-
-	clear_shop_area(G.shop_jokers)
-	clear_shop_area(G.shop_vouchers)
-	clear_shop_area(G.shop_booster)
-	SPECTATOR.shop_joker_queue = copy_info_list(packed.shop_jokers)
-
-	emplace_queued_shop_jokers(false)
-	spawn_shop_vouchers(packed.shop_vouchers)
-	spawn_shop_boosters(packed.shop_booster)
-	return true
-end
-
--- Same as use_card: only park an already-open shop. Never build one under a pack.
-local function park_shop_for_pack()
-	if not (G and G.shop and not G.shop.REMOVED and G.shop.alignment and G.shop.alignment.offset) then
-		return false
-	end
-	if G.shop.alignment.offset.py == nil then
-		G.shop.alignment.offset.py = G.shop.alignment.offset.y
-	end
-	G.shop.alignment.offset.y = G.ROOM.T.y + 29
-	return true
-end
-
--- Switch snapshots need the opened pack's center so SMODS create_UIBox
--- can size G.pack_cards. Live opens keep the real Card from use_card.
-local function restore_opened_booster(board_state)
-	local key = board_state and board_state.opened_booster_key
-	local center = key and G.P_CENTERS and G.P_CENTERS[key] or nil
-	if not (SMODS and center) then
-		return center
-	end
-	local extra = tonumber(board_state.pack_size) or 0
-	local n_cards = board_state.pack_cards and #board_state.pack_cards or 0
-	if extra < n_cards then
-		extra = n_cards
-	end
-	if extra < 1 then
-		extra = (center.config and center.config.extra) or 3
-	end
-	SMODS.OPENED_BOOSTER = {
-		ability = {
-			extra = extra,
-			set = "Booster",
-			name = center.name,
-			choose = tonumber(board_state.pack_choices) or (center.config and center.config.choose) or 1,
-		},
-		config = { center = center, center_key = key },
-	}
-	booster_obj = center
-	return center
-end
-
-local function get_pack_ui_builder(state)
-	local states = G and G.STATES
-	if not states then
-		return nil
-	end
-	if state == states.TAROT_PACK then
-		return create_UIBox_arcana_pack
-	elseif state == states.PLANET_PACK then
-		return create_UIBox_celestial_pack
-	elseif state == states.SPECTRAL_PACK then
-		return create_UIBox_spectral_pack
-	elseif state == states.STANDARD_PACK then
-		return create_UIBox_standard_pack
-	elseif state == states.BUFFOON_PACK then
-		return create_UIBox_buffoon_pack
-	elseif state == states.SMODS_BOOSTER_OPENED then
-		local opened = SMODS and SMODS.OPENED_BOOSTER
-		local center = opened and opened.config and opened.config.center
-		if center and center.create_UIBox then
-			return function()
-				return center:create_UIBox()
-			end
-		end
-		-- Skip tags open owned vanilla packs through SMODS_BOOSTER_OPENED.
-		-- If the fake OPENED_BOOSTER lost create_UIBox, use the same
-		-- builders Game:update_*_pack uses. Match name or p_* key
-		-- (Charm is p_arcana_*, Buffoon is p_buffoon_*).
-		local name = string.lower(tostring(
-			(center and (center.name or center.key))
-				or (opened and opened.config and opened.config.center_key)
-				or ""
-		))
-		if string.find(name, "arcana") then
-			return create_UIBox_arcana_pack
-		elseif string.find(name, "celestial") or string.find(name, "planet") then
-			return create_UIBox_celestial_pack
-		elseif string.find(name, "spectral") then
-			return create_UIBox_spectral_pack
-		elseif string.find(name, "standard") then
-			return create_UIBox_standard_pack
-		elseif string.find(name, "buffoon") then
-			return create_UIBox_buffoon_pack
-		end
-	end
-	return nil
-end
-
--- Rebuild the booster pack overlay from a snapshot: the pack UI (which also
--- recreates the G.pack_cards area) plus the target's real pack contents, so
--- switching to someone mid-pack shows their pack instead of a blank screen.
-local function rebuild_pack_ui(state, board_state)
-	-- OPENED_BOOSTER must exist before the builder lookup: SMODS packs
-	-- resolve create_UIBox from the opened center, not from G.STATE alone.
-	restore_opened_booster(board_state)
-	local builder = get_pack_ui_builder(state)
-	if not (G and G.GAME and builder) then
-		return false
-	end
-	teardown_pack_fx()
-	restore_opened_booster(board_state)
-	if G.buttons then
-		pcall(function()
-			G.buttons:remove()
-		end)
-		G.buttons = nil
-	end
-	local n = math.max(
-		tonumber(board_state.pack_size) or 0,
-		board_state.pack_cards and #board_state.pack_cards or 0,
-		1
-	)
-	G.GAME.pack_size = n
-	G.GAME.pack_choices = tonumber(board_state.pack_choices) or 1
-	if SMODS and SMODS.OPENED_BOOSTER and SMODS.OPENED_BOOSTER.ability then
-		SMODS.OPENED_BOOSTER.ability.extra = n
-	end
-	-- Same order as SMODS.Booster.update_pack: particles, then the overlay.
-	local center = opened_booster_center()
-	if center and type(center.particles) == "function" then
-		pcall(function()
-			center:particles()
-		end)
-	end
-	local ok_def, definition = pcall(builder)
-	if not (ok_def and definition) then
-		return false
-	end
-	G.booster_pack = UIBox({
-		definition = definition,
-		config = {
-			align = "tmi",
-			offset = { x = 0, y = -2.2 },
-			major = G.hand or G.ROOM,
-			bond = "Weak",
-		},
-	})
-	pcall(function()
-		if G.booster_pack.align_to_major then
-			G.booster_pack:align_to_major()
-		end
-		if G.booster_pack.T and G.booster_pack.VT then
-			G.booster_pack.VT.x = G.booster_pack.T.x
-			G.booster_pack.VT.y = G.booster_pack.T.y
-			G.booster_pack.VT.w = G.booster_pack.T.w
-			G.booster_pack.VT.h = G.booster_pack.T.h
-		end
-		if G.booster_pack.UIRoot and G.booster_pack.UIRoot.initialize_VT then
-			G.booster_pack.UIRoot:initialize_VT(true)
-		end
-	end)
-	if G.pack_cards then
-		G.pack_cards.config.card_limit = n
-		-- UIBox already sized G.pack_cards from the booster extra. Pin VT to
-		-- that slot before emplace so cards are created where vanilla
-		-- create_card would (area.T), not at the CardArea constructor pose
-		-- (ROOM.T.x + 9), which is what made skip-tag Buffoon packs look empty.
-		if G.pack_cards.hard_set_T then
-			pcall(function()
-				G.pack_cards:hard_set_T()
-			end)
-		end
-		if G.pack_cards.T and G.pack_cards.VT then
-			G.pack_cards.VT.x = G.pack_cards.T.x
-			G.pack_cards.VT.y = G.pack_cards.T.y
-			G.pack_cards.VT.w = G.pack_cards.T.w
-			G.pack_cards.VT.h = G.pack_cards.T.h
-		end
-		if board_state.pack_cards then
-			rebuild_area_cards(G.pack_cards, board_state.pack_cards)
-		end
-	end
-	if state then
-		G.STATE = state
-	end
-	if G.hand and G.hand.cards and #G.hand.cards > 0 then
-		if G.hand.align_cards then
-			pcall(G.hand.align_cards, G.hand)
-		end
-		if G.hand.hard_set_cards then
-			pcall(G.hand.hard_set_cards, G.hand)
-		end
-	end
-	return true
 end
 
 local function normalize_blind_row(data)
@@ -1570,8 +899,7 @@ function SPECTATOR.perform_select_blind(data)
 	local norm_key, norm_title = normalize_blind_row(data)
 	local blind_def = resolve_blind_def(data, norm_key, norm_title)
 
-	local box = ((G and G.blind_select_opts and G.blind_select_opts[string.lower(norm_title)] or nil) or (G and G.blind_select_opts and G.blind_select_opts[string.lower(norm_key)] or nil))
-		or (G.blind_select_opts and (G.blind_select_opts[norm_key] or G.blind_select_opts[norm_title]))
+	local box = G.blind_select_opts and (G.blind_select_opts[norm_key] or G.blind_select_opts[norm_title])
 
 	local button = box and box.get_UIE_by_ID and box:get_UIE_by_ID("select_blind_button")
 	if button and G.FUNCS and G.FUNCS.select_blind then
@@ -1583,7 +911,6 @@ function SPECTATOR.perform_select_blind(data)
 			button.config.ref_table = blind_def
 		end
 		if invoke_g_func("select_blind", button) then
-			SPECTATOR.pending_select_blind = nil
 			return true
 		end
 	end
@@ -1599,8 +926,7 @@ function SPECTATOR.perform_skip_blind(data)
 
 	local norm_key, norm_title = normalize_blind_row(data)
 
-	local box = ((G and G.blind_select_opts and G.blind_select_opts[string.lower(norm_title)] or nil) or (G and G.blind_select_opts and G.blind_select_opts[string.lower(norm_key)] or nil))
-		or (G.blind_select_opts and (G.blind_select_opts[norm_key] or G.blind_select_opts[norm_title]))
+	local box = G.blind_select_opts and (G.blind_select_opts[norm_key] or G.blind_select_opts[norm_title])
 
 	local button = box and box.get_UIE_by_ID and (box:get_UIE_by_ID("skip_blind_button") or box:get_UIE_by_ID("tag_" .. norm_key) or box:get_UIE_by_ID("tag_" .. norm_title))
 
@@ -1608,7 +934,6 @@ function SPECTATOR.perform_skip_blind(data)
 		button.config = button.config or {}
 		button.config.button = "skip_blind"
 		if invoke_g_func("skip_blind", button) then
-			SPECTATOR.pending_skip_blind = nil
 			return true
 		end
 	end
@@ -1681,9 +1006,6 @@ function SPECTATOR.perform_play_hand(data)
 
 	if G.FUNCS and G.FUNCS.play_cards_from_highlighted then
 		local ok = invoke_g_func("play_cards_from_highlighted")
-		if ok then
-			SPECTATOR.pending_play_hand = nil
-		end
 		if MP.TESTING and MP.TESTING.log_spectator then
 			MP.TESTING.log_spectator(ok and "EXEC" or "FAIL", ok and "play_ok" or "play_err",
 				string.format("[%s] hl=%d hand=%d", idx_str, #G.hand.highlighted, cur_hand_count))
@@ -1760,54 +1082,31 @@ function SPECTATOR.perform_end_pvp(data)
 	if not (G and G.GAME) then
 		return false
 	end
+	-- Idempotency: a round's outcome applies exactly once. end_pvp is reset by
+	-- prepare_blind_selection / clear_end_pvp when the next round begins, so
+	-- this skips duplicate END_PVP deliveries (notably unnumbered shared
+	-- events, which bypass step dedup) without blocking the next round. Closes
+	-- the duplicate-event double life decrement that fabricated spectator
+	-- deaths. Lives/comeback are owned by authoritative ENEMY_INFO, not inferred.
+	if MP.GAME and MP.GAME.end_pvp then
+		return true
+	end
 	local lost = not not (data and data.lost)
 	local pvp_timer_lost = not not (data and data.pvp_timer_lost)
 	if MP.GAME then
 		MP.GAME.end_pvp = true
 		MP.GAME.round_failed = lost
 
-		-- Decrement and animate lives on defeat
-		local prev = tonumber(MP.GAME.lives)
-		local new_lives = nil
-		if data and data.lives ~= nil and tonumber(data.lives) ~= nil then
-			local d_lives = tonumber(data.lives)
-			if prev and d_lives < prev then
-				new_lives = d_lives
-			elseif lost and prev then
-				new_lives = math.max(0, prev - 1)
-			else
-				new_lives = d_lives
-			end
-		elseif lost and prev then
-			new_lives = math.max(0, prev - 1)
-		end
-
-		local life_lost = false
-		if new_lives ~= nil then
-			if prev and new_lives < prev then
-				life_lost = true
-			elseif lost and prev and prev > 0 then
-				life_lost = true
-			end
-			MP.GAME.lives = new_lives
-			MP.GAME.team_lives = new_lives
-			if life_lost and MP.UI and MP.UI.ease_lives then
-				MP.UI.ease_lives(new_lives - (prev or (new_lives + 1)))
-			end
-		end
-
-		local gold_on_loss = MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.gold_on_life_loss
-		if gold_on_loss == nil then gold_on_loss = true end
-		if (life_lost or lost) and gold_on_loss and (not prev or prev > 0) then
-			MP.GAME.comeback_bonus_given = false
-			MP.GAME.comeback_eval_pending = true
-			MP.GAME.comeback_bonus = (tonumber(MP.GAME.comeback_bonus) or 0) + 1
-		end
+		-- Lives and comeback are NOT inferred here. They are owned by the
+		-- target's authoritative ENEMY_INFO (synced for spectators by
+		-- network_state_apply.sync_spectator_lives_from_authoritative) and by
+		-- the local resimulation for non-PvP losses. This handler applies only
+		-- the recorded outcome and the phase transition.
 		if lost and MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.no_gold_on_round_loss and BALATRO.set_current_blind_dollars then
 			BALATRO.set_current_blind_dollars(0)
 		end
 	end
-	local trigger_loss = trigger_pvp_timer_loss_context or (MP and MP.trigger_pvp_timer_loss_context)
+	local trigger_loss = MP and MP.trigger_pvp_timer_loss_context
 	if lost and pvp_timer_lost and trigger_loss then
 		trigger_loss()
 	end
@@ -1851,7 +1150,7 @@ function SPECTATOR.perform_cash_out()
 		-- bottom row UIBox is delayed, dispatch cash_out directly rather than stalling
 		-- the replay queue.
 		if G.round_eval and (G.STATE == G.STATES.ROUND_EVAL or G.STATE == G.STATES.NEW_ROUND) then
-			local queue = SPECTATOR.pending_replay_queue
+			local queue = MP.REPLAY_EXECUTOR.queue
 			local head = queue and queue[1]
 			if head and head.type == "CASH_OUT" and (head.attempts or 0) > 30 then
 				SPECTATOR.eval_hold = false
@@ -1860,10 +1159,10 @@ function SPECTATOR.perform_cash_out()
 		end
 		return false
 	end
-	-- Handy can mark insta-cash-out as already skipped on this client;
+	-- Handy can mark cash-out as already skipped on this client;
 	-- that early-return would eat the spectator replay of the real click.
-	if Handy and Handy.insta_cash_out then
-		Handy.insta_cash_out.is_skipped = false
+	if Handy and Handy.regular_keybinds then
+		Handy.regular_keybinds.cashout_skipped = false
 	end
 	SPECTATOR.eval_hold = false
 	return invoke_g_func("cash_out", button)
@@ -1956,9 +1255,7 @@ local function apply_consumeable_targets(data)
 	if not (area and area.cards) then
 		return false
 	end
-	pcall(function()
-		area:unhighlight_all()
-	end)
+	safe_call(area.unhighlight_all, area)
 	local n = math.max(#indices, #ids)
 	for i = 1, n do
 		local card = nil
@@ -2033,24 +1330,30 @@ local function purchase_unaffordable(card)
 	return cost > (G.GAME.dollars - G.GAME.bankrupt_at)
 end
 
-function SPECTATOR.perform_buy_card(data)
-	if not (G and G.GAME) then return false end
+local function find_affordable_shop_card(data)
 	local area_name = (data and data.area) or "shop_jokers"
 	local area = get_card_area_by_name(area_name)
 	if not (area and area.cards and #area.cards > 0) then
 		trace_buy_block(data, area, "empty_area")
-		return false
+		return nil
 	end
 
 	local card = find_card_in_area(area, data and data.index, data and data.card_key)
 	if not card then
 		trace_buy_block(data, area, "card_not_found")
-		return false
+		return nil
 	end
 	if purchase_unaffordable(card) then
 		trace_buy_block(data, area, "unaffordable", card)
-		return false
+		return nil
 	end
+	return card
+end
+
+function SPECTATOR.perform_buy_card(data)
+	if not (G and G.GAME) then return false end
+	local card = find_affordable_shop_card(data)
+	if not card then return false end
 
 	-- Morphing the shop card to the recorded key was a board-stamp. Buy the
 	-- card that simulation actually put in that slot.
@@ -2065,22 +1368,8 @@ end
 
 function SPECTATOR.perform_buy_and_use(data)
 	if not (G and G.GAME) then return false end
-	local area_name = (data and data.area) or "shop_jokers"
-	local area = get_card_area_by_name(area_name)
-	if not (area and area.cards and #area.cards > 0) then
-		trace_buy_block(data, area, "empty_area")
-		return false
-	end
-
-	local card = find_card_in_area(area, data and data.index, data and data.card_key)
-	if not card then
-		trace_buy_block(data, area, "card_not_found")
-		return false
-	end
-	if purchase_unaffordable(card) then
-		trace_buy_block(data, area, "unaffordable", card)
-		return false
-	end
+	local card = find_affordable_shop_card(data)
+	if not card then return false end
 
 	local prepared = prepare_consumeable_use(card, data)
 	if prepared == "skip" then
@@ -2266,23 +1555,11 @@ function SPECTATOR.handle_pack_closed(return_state)
 	return_state = tonumber(return_state) or return_state or SPECTATOR.pack_interrupt or (G.GAME and G.GAME.PACK_INTERRUPT)
 
 	-- Live follow: vanilla end_consumeable already closed the pack and slid
-	-- shop back. Doing that again is the shake. Only fill a missing screen
+	-- shop back. Doing that again is the shake. Only re-enter a missing screen
 	-- after a switch-onto-pack snapshot, which never had a parked shop.
 	if return_state == G.STATES.SHOP and (not G.shop or G.shop.REMOVED) then
 		G.STATE = G.STATES.SHOP
 		G.STATE_COMPLETE = false
-		local prev = SPECTATOR.applying_snapshot
-		SPECTATOR.applying_snapshot = true
-		if G.update_shop then
-			pcall(function()
-				G:update_shop(0.016)
-			end)
-		end
-		local cards = SPECTATOR.cached_pack_return_shop_cards
-		if cards and #cards > 0 then
-			apply_stream_shop(cards, SPECTATOR.cached_pack_return_round or (G.GAME and G.GAME.round))
-		end
-		SPECTATOR.applying_snapshot = prev
 	elseif return_state == G.STATES.BLIND_SELECT and (not G.blind_select or G.blind_select.REMOVED) then
 		G.STATE = G.STATES.BLIND_SELECT
 		G.STATE_COMPLETE = false
@@ -2362,9 +1639,7 @@ function SPECTATOR.perform_reorder_cards(data)
 			card.rank = i
 		end
 	end
-	if area.align_cards then
-		pcall(area.align_cards, area)
-	end
+	safe_call(area.align_cards, area)
 	return true
 end
 
@@ -2392,12 +1667,18 @@ function SPECTATOR.perform_shared_event(action_type, data)
 	if action_type == "ENEMY_INFO" then
 		if not (state_apply and state_apply.enemy_info) then return false end
 		state_apply.enemy_info(data)
+		if MP.check_replay_server_round_end then
+			MP.check_replay_server_round_end()
+		end
 	elseif action_type == "ENEMY_LOCATION" then
 		if not (state_apply and state_apply.enemy_location) then return false end
 		state_apply.enemy_location(data)
 	elseif action_type == "PLAYER_INFO" then
 		if not (state_apply and state_apply.player_info) then return false end
 		state_apply.player_info(data.lives, data.lifeLossReason, data.previousLives, data.team)
+		if MP.check_replay_server_round_end then
+			MP.check_replay_server_round_end()
+		end
 	elseif action_type == "MONEY_UPDATE" then
 		if not (state_apply and state_apply.money_update) then return false end
 		state_apply.money_update(data.money, data.delta, data.sourcePlayerId)
@@ -2443,19 +1724,24 @@ function SPECTATOR.perform_shared_event(action_type, data)
 		local flow = MP.NETWORKING_INTERNAL
 		if not (flow and flow.handle_enemy_reconnected) then return false end
 		flow.handle_enemy_reconnected(data.username, data.playerId)
+	elseif action_type == "NEMESIS_ASSIGNMENTS_CHANGED" then
+		if type(data.assignments) ~= "table" then return true end
+		if MP.STATE_APPLY and MP.STATE_APPLY.lobby_nemesis_assignments then
+			MP.STATE_APPLY.lobby_nemesis_assignments(data.assignments)
+		elseif MP.DOMAIN and MP.DOMAIN.LOBBY and MP.DOMAIN.LOBBY.apply_nemesis_assignments then
+			MP.DOMAIN.LOBBY.apply_nemesis_assignments(data.assignments)
+		end
+	elseif MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.apply_shared_feature_event then
+		return MP.NETWORKING_INTERNAL.apply_shared_feature_event(action_type, data)
 	else
 		return nil
 	end
 	return true
 end
 -- Returns true (done), false (not ready — caller may queue), or nil
--- (unknown type).
-function SPECTATOR.perform_action(action_type, data, verification, settled_verification)
-	local verifier = MP.TESTING and MP.TESTING.STATE_VERIFIER
-	if verifier and verifier.verify and verification then
-		local verified = verifier.verify(action_type, verification, settled_verification)
-		if verified == false and MP.REPLAY and MP.REPLAY.is_playing then return false end
-	end
+-- (unknown type). Integrity verification of recorded hashes is owned by the
+-- executor (replay_executor.lua), not by individual handlers.
+function SPECTATOR.perform_action(action_type, data)
 	if action_type == "START_RUN" then
 		return SPECTATOR.perform_start_run(data)
 	elseif action_type == "PLAY_HAND" then
@@ -2466,8 +1752,6 @@ function SPECTATOR.perform_action(action_type, data, verification, settled_verif
 		return SPECTATOR.perform_select_blind(data)
 	elseif action_type == "SKIP_BLIND" then
 		return SPECTATOR.perform_skip_blind(data)
-	elseif action_type == "END_PVP" then
-		return SPECTATOR.perform_end_pvp(data)
 	elseif action_type == "CASH_OUT" then
 		return SPECTATOR.perform_cash_out()
 	elseif action_type == "TOGGLE_SHOP" then
@@ -2494,407 +1778,26 @@ function SPECTATOR.perform_action(action_type, data, verification, settled_verif
 		return SPECTATOR.perform_sort_hand(data)
 	elseif action_type == "REROLL_BOSS" then
 		return SPECTATOR.perform_reroll_boss()
-	elseif action_type == "TEAM_CARD_SYNC" or action_type == "ENEMY_INFO"
-		or action_type == "ENEMY_LOCATION" or action_type == "PLAYER_INFO"
-		or action_type == "MONEY_UPDATE" or action_type == "TEAM_HAND_LEVEL_SYNC"
-		or action_type == "START_ANTE_TIMER" or action_type == "PAUSE_ANTE_TIMER"
-		or action_type == "COOP_BLIND_START" or action_type == "TEAM_SKIP_BLIND"
-		or action_type == "END_COOP_BLIND" or action_type == "COOP_BOSS_BLIND"
-		or action_type == "PARTICIPANT_DISCONNECTED" or action_type == "PARTICIPANT_RECONNECTED" then
+	else
 		return SPECTATOR.perform_shared_event(action_type, data)
 	end
-	return nil
 end
 
--- Pending replay queue: actions whose perform returned false wait here and
--- are drained by the spectator viewport update cycle. Nothing is silently
--- dropped anymore — entries expire (with a flaw log) after too many ticks.
-SPECTATOR.pending_replay_queue = SPECTATOR.pending_replay_queue or {}
-local PENDING_MAX_ATTEMPTS = 200
-
--- Some actions only ever make sense on a specific game surface. Once that
--- surface is gone the entry can never become ready again (e.g. CASH_OUT
--- after its eval hold was released because the stream moved on), so it is
--- dropped immediately instead of blocking the queue head with futile retries.
-local ACTION_WINDOW_CLOSED = {
-	CASH_OUT = function()
-		if not G then
-			return true
-		end
-		-- SELECTING_HAND is "eval has not opened yet", not "eval is gone".
-		-- Dropping here threw away CASH_OUT while two hands were still left
-		-- and then timed out every shop/pack action behind it.
-		if cash_out_already_passed() then
-			return false
-		end
-		if G.STATES and (
-			G.STATE == G.STATES.GAME_OVER
-			or G.STATE == G.STATES.MENU
-			or G.STATE == G.STATES.SPLASH
-		) then
-			return true
-		end
-		return false
-	end,
-}
-
+-- The ordered playback loop (queue, readiness waits, apply, settle, verify)
+-- lives in replay_executor.lua, shared by live spectating and offline replay.
+-- These delegates preserve the historical SPECTATOR API for the viewport,
+-- hooks, and stream ingress; integrity verification is owned by the executor.
 function SPECTATOR.enqueue_replay_action(action_type, data, step, board_state, verification, settled_verification)
-	local entry = {
-		type = action_type, data = data, step = step, board_state = board_state,
-		verification = verification, settledVerification = settled_verification,
-		target = SPECTATOR.target_player_id, attempts = 0,
-	}
-	local queue = SPECTATOR.pending_replay_queue
-	-- Shared events retain arrival order. Numbered actions can be repaired into
-	-- sequence without allowing an unnumbered event to sort ahead of them.
-	if step ~= nil then
-		for index, queued in ipairs(queue) do
-			local queued_step = tonumber(queued.step)
-			if queued_step and queued_step > step then
-				table.insert(queue, index, entry)
-				return
-			end
-		end
-	end
-	queue[#queue + 1] = entry
-end
-
--- Never turn an arbitrary tick count into a settled state. A busy engine stays
--- busy until its actual queues, locks, draws, and transitions have finished.
-local IDLE_HAND_SHARED_EVENTS = {
-	ENEMY_INFO = true, ENEMY_LOCATION = true, PLAYER_INFO = true, MONEY_UPDATE = true,
-	TEAM_CARD_SYNC = true, TEAM_HAND_LEVEL_SYNC = true,
-	START_ANTE_TIMER = true, PAUSE_ANTE_TIMER = true,
-}
--- Opponent score/location HUD only mutates match-domain presentation state, never
--- the canonical sim. The live path applies these the instant they arrive (no
--- stability gate), so replay must too — waiting for the scoring queue to drain
--- delayed the friend's score until blind resolve. Money/lives syncs stay gated:
--- they ease canonical dollars/lives and must land on a stable boundary.
-local OPPONENT_PRESENTATION_EVENTS = { ENEMY_INFO = true, ENEMY_LOCATION = true }
-local function sim_busy(action_type)
-	if OPPONENT_PRESENTATION_EVENTS[action_type] then return false end
-	if G and G.STATES and G.STATE == G.STATES.HAND_PLAYED and not IDLE_HAND_SHARED_EVENTS[action_type] then
-		-- A server-resolved blind can legitimately idle in HAND_PLAYED. Only its
-		-- recorded outcome/phase action may cross that particular stable boundary.
-		local phase_action = action_type == "END_PVP" or action_type == "CASH_OUT" or action_type == "END_COOP_BLIND"
-		local head = SPECTATOR.pending_replay_queue and SPECTATOR.pending_replay_queue[1]
-		if head and (head.type == "END_PVP" or head.type == "CASH_OUT" or head.type == "END_COOP_BLIND") then
-			phase_action = true
-		end
-		if not phase_action then return true end
-	end
-	if MP.CANONICAL_STATE and MP.CANONICAL_STATE.is_stable_boundary then
-		return not MP.CANONICAL_STATE.is_stable_boundary()
-	end
-	return (SMODS and tonumber(SMODS.cards_to_draw) or 0) > 0 or count_e_manager_events() > 0
-end
-
-local function fail_queued_action(entry, message)
-	local description = string.format("Action #%s (%s) could not be applied: %s",
-		tostring(entry.step or "?"), tostring(entry.type), tostring(message))
-	local offline_replay = MP.REPLAY and MP.REPLAY.is_playing
-	if offline_replay then
-		-- Keep the failed entry in place. Besides preserving diagnostics, this
-		-- prevents Next from skipping it and continuing from an invalid state.
-		MP.REPLAY.paused = true
-		MP.REPLAY.seek_target = nil
-		MP.REPLAY.last_error = description
-		if MP.UTILS and MP.UTILS.trace_gameplay then
-			MP.UTILS.trace_gameplay("replay", "action_failed", {
-				step = entry.step, action = entry.type, attempts = entry.attempts,
-				queue = #(SPECTATOR.pending_replay_queue or {}), state = G and G.STATE or nil,
-				error = description, level = "error",
-			})
-		end
-	else
-		-- A live spectator can recover from the target's authoritative snapshot.
-		clear_pending_replay_state()
-		request_catch_up_snapshot(true)
-	end
-	if not offline_replay and MP.TESTING and MP.TESTING.log_spectator then
-		MP.TESTING.log_spectator("QUEUE", "playback_failed", description)
-	end
-end
-
-local function numeric_action_step(step)
-	if step == nil then
-		return nil
-	end
-	local numeric = tonumber(step)
-	if not numeric or numeric < 1 or numeric % 1 ~= 0 then
-		return nil, "Invalid action step."
-	end
-	return numeric
-end
-
--- Drains at most one ready action per call (called from the update cycle).
-function SPECTATOR.drain_pending_replay_actions()
-	if not SPECTATOR.is_spectating or SPECTATOR.is_catching_up then
-		return
-	end
-	local offline_replay = MP.REPLAY and MP.REPLAY.is_playing
-	if offline_replay and (MP.REPLAY.leave_pending or MP.REPLAY.startup_failed
-		or MP.REPLAY.last_error or (G and G.screenwipe)) then
-		return
-	end
-	local verifier = MP.TESTING and MP.TESTING.STATE_VERIFIER
-	if verifier and verifier.verify_pending then verifier.verify_pending() end
-	if offline_replay and MP.REPLAY.last_error then return end
-	local queue = SPECTATOR.pending_replay_queue
-	if not queue or #queue == 0 then return end
-
-	local entry = queue[1]
-	if entry.target ~= SPECTATOR.target_player_id then
-		table.remove(queue, 1)
-		return
-	end
-	local step, step_err = numeric_action_step(entry.step)
-	if step_err then
-		fail_queued_action(entry, step_err)
-		return
-	end
-	if step and step <= SPECTATOR.current_step then
-		table.remove(queue, 1)
-		return
-	end
-	if step and step > SPECTATOR.current_step + 1 then
-		fail_queued_action(entry, string.format("Expected action #%d first.", SPECTATOR.current_step + 1))
-		return
-	end
-
-	if sim_busy(entry.type) then
-		return
-	end
-
-	entry.attempts = entry.attempts + 1
-	local is_phase_action = entry.type == "CASH_OUT"
-		or entry.type == "SELECT_BLIND"
-		or entry.type == "TOGGLE_SHOP"
-		or entry.type == "END_PVP"
-		or entry.type == "END_COOP_BLIND"
-
-	local max_attempts = is_phase_action and 1000 or PENDING_MAX_ATTEMPTS
-	if entry.attempts > max_attempts then
-		fail_queued_action(entry, "Timed out while waiting for Balatro to become ready.")
-		return
-	end
-
-	local window_closed = ACTION_WINDOW_CLOSED[entry.type]
-	if window_closed and window_closed() then
-		fail_queued_action(entry, "Its gameplay window has already closed.")
-		return
-	end
-
-	if not SPECTATOR.is_executing_action then
-		local ok, result = pcall(SPECTATOR.perform_action, entry.type, entry.data, entry.verification, entry.settledVerification)
-		if not ok then
-			fail_queued_action(entry, result)
-			return
-		end
-		if result == true then
-			if step then SPECTATOR.current_step = step end
-			if offline_replay and MP.UTILS and MP.UTILS.trace_gameplay then
-				MP.UTILS.trace_gameplay("replay", "action_applied", {
-					step = entry.step, action = entry.type, attempts = entry.attempts,
-					queue = math.max(0, #queue - 1), state = G and G.STATE or nil,
-				})
-			elseif MP.TESTING and MP.TESTING.log_spectator then
-				MP.TESTING.log_spectator("QUEUE", "exec_ok", string.format("%s #%s (try=%d)", entry.type, tostring(entry.step or "?"), entry.attempts))
-			end
-			table.remove(queue, 1)
-		elseif result == nil then
-			fail_queued_action(entry, "Unsupported replay action type.")
-		end
-	end
-end
-
--- Convert the persisted/streamed v2 envelope once at the playback boundary.
--- Internal queue entries deliberately retain the existing engine-facing shape.
-local function normalize_replay_action(action)
-	if type(action) ~= "table" or type(action.type) ~= "string" or action.type == "" then
-		return nil, "Invalid replay action."
-	end
-	if action.format == nil and action.sequence == nil and action.payload == nil then return action end
-	if action.format ~= "mpe.action_replay" or action.formatVersion ~= 2
-		or type(action.payload) ~= "table" or type(action.sequence) ~= "number" then
-		return nil, "Unsupported or invalid replay action envelope."
-	end
-	return {
-		type = action.type, data = action.payload, step = action.sequence,
-		verification = action.verification, settledVerification = action.settledVerification,
-	}
+	return MP.REPLAY_EXECUTOR.enqueue(action_type, data, step, board_state, verification, settled_verification)
 end
 
 function SPECTATOR.execute_action(action)
-	local err
-	action, err = normalize_replay_action(action)
-	if not action then return false, err end
-	local step, step_err = numeric_action_step(action.step)
-	if step_err then return false, step_err end
-	if step and step <= SPECTATOR.current_step then return true end
-
-	local queue = SPECTATOR.pending_replay_queue or {}
-	if #queue > 0 or sim_busy(action.type) then
-		SPECTATOR.enqueue_replay_action(action.type, action.data, step, nil, action.verification, action.settledVerification)
-		return true
-	end
-	if step and step > SPECTATOR.current_step + 1 then
-		return false, string.format("Expected action #%d before #%d.", SPECTATOR.current_step + 1, step)
-	end
-	local action_type, data = action.type, action.data or {}
-	SPECTATOR.is_executing_action = true
-	local ok, result = pcall(SPECTATOR.perform_action, action_type, data, action.verification, action.settledVerification)
-	SPECTATOR.is_executing_action = false
-	if not ok then return false, tostring(result) end
-	if result == false then
-		SPECTATOR.enqueue_replay_action(action_type, data, step, nil, action.verification, action.settledVerification)
-		return true
-	end
-	if result == nil then return false, "Unsupported replay action type: " .. action_type end
-	if step then SPECTATOR.current_step = step end
-	return true
+	return MP.REPLAY_EXECUTOR.execute(action)
 end
 
 function SPECTATOR.handle_shared_event(action_type, data)
 	if not SPECTATOR.is_spectating or SPECTATOR.is_catching_up then return false end
-	return SPECTATOR.execute_action({ type = action_type, data = data })
-end
-
-local function to_game_number(value, fallback)
-	if type(value) == "number" then
-		return value
-	end
-	if type(value) == "string" then
-		return tonumber(value) or fallback
-	end
-	if value == nil then
-		return fallback
-	end
-	if to_big then
-		local ok, n = pcall(to_big, value)
-		if ok and n then
-			return n
-		end
-	end
-	return tonumber(value) or fallback
-end
-
-local function resolve_snapshot_blind_def(blind_info, board_state)
-	local row = (blind_info and blind_info.blind_on_deck)
-		or (board_state and board_state.blind_on_deck)
-	local choices = (board_state and board_state.blind_choices)
-		or (G.GAME and G.GAME.round_resets and G.GAME.round_resets.blind_choices)
-	local key = blind_info and blind_info.key
-	if (not key or key == "") and row and choices then
-		key = choices[row]
-	end
-	if key and G.P_BLINDS and G.P_BLINDS[key] then
-		return G.P_BLINDS[key]
-	end
-	if row == "Small" and G.P_BLINDS then
-		return G.P_BLINDS.bl_small
-	end
-	if row == "Big" and G.P_BLINDS then
-		return G.P_BLINDS.bl_big
-	end
-	if row == "Boss" and choices and choices.Boss and G.P_BLINDS and G.P_BLINDS[choices.Boss] then
-		return G.P_BLINDS[choices.Boss]
-	end
-	return nil
-end
-
--- Stamp the target's blind onto this client so vanilla evaluate_round()
--- sees the same name, chip target, and dollar reward. After defeat() the
--- snapshot chips are 0; identity comes from P_BLINDS / round_resets, not
--- those zeros.
-local function restore_blind_from_snapshot(blind_info, board_state)
-	if not (G and G.GAME) then
-		return
-	end
-	local def = resolve_snapshot_blind_def(blind_info, board_state)
-	if not G.GAME.blind and Blind then
-		G.GAME.blind = Blind(0, 0, 2, 1)
-	end
-	if not G.GAME.blind then
-		return
-	end
-	if def and G.GAME.blind.set_blind then
-		-- reset=nil ensures Balatro configures name, chips, sprite, colours,
-		-- and dollars. Passing reset=true skipped the entire setup in set_blind.
-		-- Any Water/Needle/Manacle side effects are overwritten by the
-		-- authoritative board_state values.
-		local already_in_round = is_playing_round_state(board_state and board_state.state)
-		G.GAME.blind:set_blind(def, nil, true)
-		if already_in_round then
-			G.GAME.blind.config = G.GAME.blind.config or {}
-			G.GAME.blind.config.blind = def
-			if should_show_blind_hud(board_state and board_state.state) then
-				show_blind_hud_plaque()
-			end
-		end
-	end
-	local row = (blind_info and blind_info.blind_on_deck)
-		or (board_state and board_state.blind_on_deck)
-		or (G.GAME and G.GAME.blind_on_deck)
-	local pvp_choices = board_state and board_state.pvp_blind_choices
-	local is_pvp = (def and def.key == "bl_mp_nemesis")
-		or (G.GAME.blind and (G.GAME.blind.pvp or G.GAME.blind.name == "bl_mp_nemesis"))
-		or (row and pvp_choices and pvp_choices[row])
-		or (MP.is_pvp_boss and MP.is_pvp_boss())
-		or (MP.is_pvp and MP.is_pvp())
-		or (MP.GAME and (MP.GAME.end_pvp or MP.GAME.pvp))
-	if is_pvp and G.GAME.blind then
-		G.GAME.blind.pvp = true
-	end
-	-- PvP does not use vanilla "score at least N". Filling get_blind_amount
-	-- here is what painted 800 after skip/switch.
-	if not is_pvp then
-		if (not G.GAME.blind.chips or to_game_number(G.GAME.blind.chips, 0) == 0) and def and get_blind_amount then
-			local ante = (G.GAME.round_resets and (G.GAME.round_resets.blind_ante or G.GAME.round_resets.ante)) or 1
-			local mult = def.mult or 1
-			local scaling = (G.GAME.starting_params and G.GAME.starting_params.ante_scaling) or 1
-			G.GAME.blind.chips = get_blind_amount(ante) * mult * scaling
-		end
-	end
-	local snap_chips = blind_info and to_game_number(blind_info.chips, nil)
-	local snap_text = blind_info and blind_info.chip_text
-	local chips_from_snap = type(snap_chips) == "number" and snap_chips > 0
-	local text_from_snap = type(snap_text) == "string" and snap_text ~= "" and snap_text ~= "0"
-	if chips_from_snap then
-		G.GAME.blind.chips = snap_chips
-	end
-	if text_from_snap then
-		G.GAME.blind.chip_text = snap_text
-	elseif G.GAME.blind.chips and number_format then
-		G.GAME.blind.chip_text = number_format(G.GAME.blind.chips)
-	end
-	if is_pvp and (not text_from_snap or G.GAME.blind.chip_text == "0") and MP.UI and MP.UI.get_pvp_score_to_beat then
-		local score_int, score_text = MP.UI.get_pvp_score_to_beat()
-		if score_text and score_text ~= "" and score_text ~= "0" then
-			G.GAME.blind.chip_text = score_text
-			if not chips_from_snap and score_int then
-				G.GAME.blind.chips = (MP.INSANE_INT and MP.INSANE_INT.to_safe_number(score_int)) or G.GAME.blind.chips
-			elseif not chips_from_snap and score_text then
-				local num = tonumber((string.gsub(tostring(score_text), ",", "")))
-				if num then G.GAME.blind.chips = num end
-			end
-		end
-	end
-	local snap_dollars = blind_info and tonumber(blind_info.dollars)
-	if snap_dollars and snap_dollars > 0 then
-		G.GAME.blind.dollars = snap_dollars
-	end
-	if G.GAME.current_round and G.GAME.blind.dollars then
-		local loc_dollar = (type(localize) == "function" and localize('$')) or "$"
-		G.GAME.current_round.dollars_to_be_earned = G.GAME.blind.dollars > 0 and string.rep(loc_dollar, G.GAME.blind.dollars) or ""
-	end
-	if blind_info and blind_info.name and blind_info.name ~= "" then
-		G.GAME.blind.name = blind_info.name
-	end
-	if def and G.GAME.round_resets then
-		G.GAME.round_resets.blind = def
-	end
+	return MP.REPLAY_EXECUTOR.execute({ type = action_type, data = data })
 end
 
 -- After a switch snapshot rebuild, put the sim inputs vanilla uses for
@@ -2902,24 +1805,50 @@ end
 -- the previous target's owned-joker set / rates in place.
 local original_get_current_pool = nil
 
+local UNLOCKABLE_CENTER_POOLS = { "Joker", "Voucher", "Tarot", "Spectral", "Planet" }
+
+local function copy_locked_keys(source)
+	local locked = {}
+	if type(source) ~= "table" then
+		return locked
+	end
+	for k, v in pairs(source) do
+		if v then
+			locked[tostring(k)] = true
+		end
+	end
+	return locked
+end
+
 local function install_spectator_pool_unlock_wrap()
 	if original_get_current_pool or type(get_current_pool) ~= "function" then
 		return
 	end
 	original_get_current_pool = get_current_pool
 	function get_current_pool(_type, _rarity, _legendary, _append)
-		if not (SPECTATOR.is_spectating and type(SPECTATOR.locked_jokers) == "table") then
+		local replay_or_spectating = SPECTATOR.is_spectating or (MP.REPLAY and MP.REPLAY.is_playing)
+		local locked_centers = SPECTATOR.locked_centers
+		if type(locked_centers) ~= "table" and type(SPECTATOR.locked_jokers) == "table" then
+			locked_centers = { Joker = SPECTATOR.locked_jokers }
+		end
+		if not (replay_or_spectating and type(locked_centers) == "table") then
 			return original_get_current_pool(_type, _rarity, _legendary, _append)
 		end
 		local changed = {}
-		local pool = G and G.P_CENTER_POOLS and G.P_CENTER_POOLS.Joker
-		if type(pool) == "table" then
-			for _, center in ipairs(pool) do
-				if center and center.key then
-					local want = not SPECTATOR.locked_jokers[center.key]
-					if center.unlocked ~= want then
-						changed[#changed + 1] = { center = center, unlocked = center.unlocked }
-						center.unlocked = want
+		local pools = G and G.P_CENTER_POOLS
+		if type(pools) == "table" then
+			for _, pool_name in ipairs(UNLOCKABLE_CENTER_POOLS) do
+				local pool = pools[pool_name]
+				local pool_locked = locked_centers[pool_name]
+				if type(pool) == "table" and type(pool_locked) == "table" then
+					for _, center in ipairs(pool) do
+						if center and center.key then
+							local want = not pool_locked[center.key]
+							if center.unlocked ~= want then
+								changed[#changed + 1] = { center = center, unlocked = center.unlocked }
+								center.unlocked = want
+							end
+						end
 					end
 				end
 			end
@@ -2932,39 +1861,36 @@ local function install_spectator_pool_unlock_wrap()
 	end
 end
 
--- Last-writer-wins RNG restore. UI rebuilds during a snapshot apply can
--- consume keyed streams (update_shop's event chain, blind select, packs);
--- running this AFTER those rebuilds discards that consumption so the sim's
--- stream position stays identical to the target's.
-local function restore_shop_pseudorandom(board_state)
-	if not (G and G.GAME and type(board_state) == "table") then
+local function restore_locked_centers(sim_or_board)
+	install_spectator_pool_unlock_wrap()
+	if type(sim_or_board) ~= "table" then
 		return
 	end
-
-	local rng = board_state.pseudorandom
-	if type(rng) == "table" and rng.seed ~= nil then
-		local restored = {}
-		for k, v in pairs(rng) do
-			if type(v) == "string" then
-				if k == "seed" then
-					restored[k] = v
-				else
-					-- %.17g strings round-trip doubles exactly
-					restored[k] = tonumber(v) or v
-				end
-			elseif type(v) == "number" then
-				restored[k] = v
+	if type(sim_or_board.locked_centers) == "table" then
+		local locked_centers = {}
+		for _, pool_name in ipairs(UNLOCKABLE_CENTER_POOLS) do
+			if type(sim_or_board.locked_centers[pool_name]) == "table" then
+				locked_centers[pool_name] = copy_locked_keys(sim_or_board.locked_centers[pool_name])
 			end
 		end
-		G.GAME.pseudorandom = restored
+		SPECTATOR.locked_centers = locked_centers
+		SPECTATOR.locked_jokers = locked_centers.Joker
+	elseif type(sim_or_board.locked_jokers) == "table" then
+		local locked_jokers = copy_locked_keys(sim_or_board.locked_jokers)
+		SPECTATOR.locked_jokers = locked_jokers
+		SPECTATOR.locked_centers = { Joker = locked_jokers }
+	else
+		SPECTATOR.locked_centers = nil
+		SPECTATOR.locked_jokers = nil
 	end
 end
+SPECTATOR.restore_locked_centers = restore_locked_centers
 
 local function restore_shop_sim_inputs(board_state)
 	if not (G and G.GAME and type(board_state) == "table") then
 		return
 	end
-	install_spectator_pool_unlock_wrap()
+	restore_locked_centers(board_state)
 	if type(board_state.used_jokers) == "table" then
 		local used = {}
 		for k, v in pairs(board_state.used_jokers) do
@@ -3027,17 +1953,7 @@ local function restore_shop_sim_inputs(board_state)
 	if board_state.first_shop_buffoon ~= nil then
 		G.GAME.first_shop_buffoon = not not board_state.first_shop_buffoon
 	end
-	if type(board_state.locked_jokers) == "table" then
-		local locked = {}
-		for k, v in pairs(board_state.locked_jokers) do
-			if v then
-				locked[tostring(k)] = true
-			end
-		end
-		SPECTATOR.locked_jokers = locked
-	else
-		SPECTATOR.locked_jokers = nil
-	end
+	restore_locked_centers(board_state)
 end
 
 -- START_RUN carries the target's pool / shop-roll inputs captured once at
@@ -3048,13 +1964,16 @@ function SPECTATOR.perform_start_run(data)
 	if not (G and G.GAME) then
 		return false
 	end
+	local sim_inputs = data and data.sim_inputs
 	if MP.REPLAY and MP.REPLAY.is_playing then
-		-- The canonical initial snapshot was captured after run creation. Its
-		-- state and simulation inputs already contain START_RUN's effects.
+		-- The canonical initial snapshot already contains G.GAME run state; still
+		-- apply profile unlock parity + pool wrapper so shop rolls stay identical.
+		if type(sim_inputs) == "table" then
+			restore_locked_centers(sim_inputs)
+		end
 		return true
 	end
 
-	local sim_inputs = data and data.sim_inputs
 	if type(sim_inputs) == "table" then
 		restore_shop_sim_inputs(sim_inputs)
 	end
@@ -3073,749 +1992,49 @@ end
 -- A switch snapshot never finishes that ease (same as skip packs), so the
 -- first row never appears. Build the overlay on-screen and call
 -- evaluate_round the same way vanilla does after the panel lands.
-local function rebuild_round_eval_ui()
-	if not (G and G.GAME) then
-		return
-	end
-	remove_ui_box_safely("round_eval")
-	clear_pending_game_events()
-	if G.HUD_blind and G.HUD_blind.alignment and G.HUD_blind.alignment.offset then
-		G.HUD_blind.alignment.offset.y = -10
-	end
-	if G.I and G.I.UIBOX then
-		for i = #G.I.UIBOX, 1, -1 do
-			local box = G.I.UIBOX[i]
-			if box and not box.REMOVED and box.get_UIE_by_ID and box:get_UIE_by_ID("cash_out_button") then
-				pcall(function()
-					box:remove()
-				end)
-			end
-		end
-	end
-	if G.buttons then
-		pcall(function()
-			G.buttons:remove()
-		end)
-		G.buttons = nil
-	end
-	if stop_use then
-		pcall(stop_use)
-	end
-	if MP.GAME then
-		MP.GAME.prevent_eval = true
-	end
-	G.STATE_COMPLETE = true
-	G.GAME.facing_blind = nil
-	if ease_background_colour_blind then
-		pcall(ease_background_colour_blind, G.STATES.ROUND_EVAL)
-	end
-	if not create_UIBox_round_evaluation then
-		return
-	end
-	local pack_major = G.hand
-	if not (pack_major and pack_major.T) then
-		pack_major = G.ROOM_ATTACH or G.ROOM
-	end
-	G.round_eval = UIBox({
-		definition = create_UIBox_round_evaluation(),
-		config = {
-			align = "bm",
-			offset = { x = 0, y = -7.8 },
-			major = pack_major,
-			bond = "Weak",
-		},
-	})
-	pcall(function()
-		if G.round_eval.align_to_major then
-			G.round_eval:align_to_major()
-		end
-		if G.round_eval.T and G.round_eval.VT then
-			G.round_eval.VT.x = G.round_eval.T.x
-			G.round_eval.VT.y = G.round_eval.T.y
-			G.round_eval.VT.w = G.round_eval.T.w
-			G.round_eval.VT.h = G.round_eval.T.h
-		end
-		if G.round_eval.UIRoot and G.round_eval.UIRoot.initialize_VT then
-			G.round_eval.UIRoot:initialize_VT(true)
-		end
-	end)
-	local is_pvp = (G.GAME.blind and (G.GAME.blind.pvp or G.GAME.blind.name == "bl_mp_nemesis"))
-		or (MP.is_pvp_boss and MP.is_pvp_boss())
-		or (MP.is_pvp and MP.is_pvp())
-		or (MP.GAME and (MP.GAME.end_pvp or MP.GAME.pvp))
-	if is_pvp and G.GAME.blind and (not G.GAME.blind.chip_text or G.GAME.blind.chip_text == "" or G.GAME.blind.chip_text == "0") and MP.UI and MP.UI.get_pvp_score_to_beat then
-		local score_int, score_text = MP.UI.get_pvp_score_to_beat()
-		if score_text and score_text ~= "" and score_text ~= "0" then
-			G.GAME.blind.chip_text = score_text
-			if (not G.GAME.blind.chips or G.GAME.blind.chips == 0) and score_int then
-				G.GAME.blind.chips = (MP.INSANE_INT and MP.INSANE_INT.to_safe_number(score_int)) or G.GAME.blind.chips
-			elseif (not G.GAME.blind.chips or G.GAME.blind.chips == 0) and score_text then
-				local num = tonumber((string.gsub(tostring(score_text), ",", "")))
-				if num then G.GAME.blind.chips = num end
-			end
-		end
-	end
-	if G.FUNCS and G.FUNCS.evaluate_round then
-		pcall(G.FUNCS.evaluate_round)
-	end
-end
-
-function SPECTATOR.apply_comeback_state(data)
-	if not (MP.GAME and data) then
-		return
-	end
-	if data.lives ~= nil then
-		MP.GAME.lives = tonumber(data.lives) or MP.GAME.lives
-		MP.GAME.team_lives = MP.GAME.lives
-	end
-	if data.comeback_bonus ~= nil then
-		MP.GAME.comeback_bonus = tonumber(data.comeback_bonus) or 0
-	end
-	if data.round_failed ~= nil then
-		MP.GAME.round_failed = not not data.round_failed
-		if not data.round_failed then
-			MP.GAME.round_loss_processed = false
-		end
-	end
-	local gold_on_loss = MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.gold_on_life_loss
-	local bonus = tonumber(MP.GAME.comeback_bonus) or 0
-	local pending = data.comeback_eval_pending
-	if pending == nil then
-		pending = data.comeback_bonus_given == false
-			or (gold_on_loss and data.round_failed and bonus > 0)
-	end
-	MP.GAME.comeback_eval_pending = not not pending
-	-- Switch rebuild: evaluate_round consumes comeback_bonus_given, so a
-	-- snapshot taken on the cash-out screen has given=true. Pending means
-	-- this eval still owes the lives-lost gold row.
-	local target_state = tonumber(data.state) or data.state
-	local eval_state = G and G.STATES and (
-		target_state == G.STATES.ROUND_EVAL or target_state == G.STATES.NEW_ROUND
-	)
-	if pending and (eval_state or data.comeback_bonus_given == false) then
-		MP.GAME.comeback_bonus_given = false
-	elseif data.comeback_bonus_given ~= nil then
-		MP.GAME.comeback_bonus_given = not not data.comeback_bonus_given
-	end
-end
-
 function SPECTATOR.apply_live_board_state(board_state)
-	if MP.CANONICAL_STATE and MP.CANONICAL_STATE.is_snapshot(board_state) then
-		if SPECTATOR.applying_snapshot then return false, "A canonical snapshot is already being restored." end
-		SPECTATOR.applying_snapshot = true
-		local accepted, err = MP.CANONICAL_STATE.request_restore(board_state, {
-			check_identity = true,
-			on_complete = function(ok, restore_err)
-				SPECTATOR.applying_snapshot = false
-				if ok then
-					SPECTATOR.current_step = tonumber(board_state.step) or SPECTATOR.current_step
-					SPECTATOR.is_catching_up = false
-				elseif MP.UTILS and MP.UTILS.trace_gameplay then
+	if not (MP.CANONICAL_STATE and MP.CANONICAL_STATE.is_snapshot(board_state)) then
+		return false, "Canonical replay snapshot is required."
+	end
+	if SPECTATOR.applying_snapshot then
+		return false, "A canonical snapshot is already being restored."
+	end
+	SPECTATOR.applying_snapshot = true
+	local accepted, err = MP.CANONICAL_STATE.request_restore(board_state, {
+		-- UI/QoL mod diffs are allowed by lobby policy; do not block live catch-up on them.
+		check_identity = false,
+		on_complete = function(ok, restore_err)
+			SPECTATOR.applying_snapshot = false
+			if not ok then
+				if MP.UTILS and MP.UTILS.trace_gameplay then
 					MP.UTILS.trace_gameplay("spectator", "canonical_snapshot_failed", { error = restore_err, level = "error" })
 				end
-			end,
-		})
-		if not accepted then SPECTATOR.applying_snapshot = false end
-		return accepted, err
-	end
-	if not board_state or not G or not G.GAME then return false, "The replay board is not ready." end
-	SPECTATOR.applying_snapshot = true
-
-	local snapshot_ok, snapshot_err = pcall(function()
-
-	local apply_state = tonumber(board_state.state) or board_state.state
-	local keep_shop_for_pack = is_booster_pack_state(apply_state)
-		and G.shop
-		and not G.shop.REMOVED
-
-	clear_pending_game_events()
-	reset_inherited_round_latch()
-	teardown_spectated_overlays({ keep_shop = keep_shop_for_pack })
-	if not is_booster_pack_state(apply_state) then
-		clear_pack_return_latch()
-	end
-
-	-- Only an eval-state snapshot (handled in step 6 below) keeps the hold.
-	SPECTATOR.eval_hold = false
-
-	if G.play then
-		wipe_card_area(G.play)
-	end
-	if G.hand and G.hand.unhighlight_all then
-		pcall(function() G.hand:unhighlight_all() end)
-	end
-
-	-- 1. Sync Game Values & HUD
-	local eval_pre = board_state.eval_pre
-	local restoring_eval = G.STATES and apply_state == G.STATES.ROUND_EVAL
-	G.GAME.dollars = to_game_number(
-		(restoring_eval and eval_pre and eval_pre.dollars) or board_state.dollars,
-		G.GAME.dollars
-	)
-	G.GAME.chips = to_game_number(board_state.chips, G.GAME.chips)
-	SPECTATOR.apply_comeback_state(board_state)
-	-- Never clear a received/streamed PvP end from a lagging snapshot.
-	if board_state.end_pvp and MP.GAME then
-		MP.GAME.end_pvp = true
-	end
-	if board_state.timer ~= nil and MP.GAME then
-		MP.GAME.timer = tonumber(board_state.timer) or MP.GAME.timer
-	end
-	if board_state.nemesis_timer_started ~= nil and MP.GAME then
-		MP.GAME.nemesis_timer_started = not not board_state.nemesis_timer_started
-	end
-	if MP.UI and MP.UI.refresh_lives_hud_binding then
-		MP.UI.refresh_lives_hud_binding({ force = true })
-	end
-	if board_state.reroll_cost ~= nil then
-		G.GAME.reroll_cost = tonumber(board_state.reroll_cost) or G.GAME.reroll_cost
-	end
-	if G.GAME.current_round then
-		G.GAME.current_round.hands_left = tonumber(board_state.hands_left) or G.GAME.current_round.hands_left
-		if board_state.hands_played ~= nil then
-			G.GAME.current_round.hands_played = tonumber(board_state.hands_played) or G.GAME.current_round.hands_played
-		end
-		G.GAME.current_round.discards_left = tonumber(board_state.discards_left) or G.GAME.current_round.discards_left
-		G.GAME.current_round.hands_sub = tonumber(board_state.hands_sub) or G.GAME.current_round.hands_sub
-		G.GAME.current_round.discards_sub = tonumber(board_state.discards_sub) or G.GAME.current_round.discards_sub
-		if board_state.used_packs then
-			local used_packs = {}
-			for pack_pos, pack_key in pairs(board_state.used_packs) do
-				local pos = tonumber(pack_pos) or pack_pos
-				used_packs[pos] = tostring(pack_key)
+				return
 			end
-			G.GAME.current_round.used_packs = used_packs
-		end
-	end
-	if G.GAME.round_resets then
-		if board_state.ante ~= nil then
-			G.GAME.round_resets.ante = to_game_number(board_state.ante, G.GAME.round_resets.ante)
-		end
-		if board_state.blind_ante ~= nil then
-			G.GAME.round_resets.blind_ante = to_game_number(board_state.blind_ante, G.GAME.round_resets.blind_ante)
-		elseif board_state.ante ~= nil then
-			G.GAME.round_resets.blind_ante = to_game_number(board_state.ante, G.GAME.round_resets.ante)
-		end
-		if board_state.ante_disp then
-			G.GAME.round_resets.ante_disp = tostring(board_state.ante_disp)
-		elseif G.GAME.round_resets.ante and number_format then
-			G.GAME.round_resets.ante_disp = number_format(G.GAME.round_resets.ante)
-		end
-		if board_state.round ~= nil then
-			G.GAME.round = to_game_number(board_state.round, G.GAME.round)
-		end
-		if board_state.ante_scaling ~= nil then
-			G.GAME.starting_params = G.GAME.starting_params or {}
-			G.GAME.starting_params.ante_scaling = to_game_number(
-				board_state.ante_scaling,
-				G.GAME.starting_params.ante_scaling
-			)
-		end
-		-- HUD DynaText reads round_resets.ante_disp by ref; force a layout
-		-- pass so a switch onto a later ante does not keep the old glyphs.
-		if G.HUD and G.HUD.recalculate then
-			pcall(function()
-				G.HUD:recalculate()
-			end)
-		end
-		if board_state.blind_choices then
-			G.GAME.round_resets.blind_choices = board_state.blind_choices
-		end
-		if board_state.pvp_blind_choices then
-			G.GAME.round_resets.pvp_blind_choices = board_state.pvp_blind_choices
-		end
-		if board_state.blind_states then
-			G.GAME.round_resets.blind_states = board_state.blind_states
-		end
-		if board_state.blind_tags then
-			G.GAME.round_resets.blind_tags = board_state.blind_tags
-		end
-		if board_state.orbital_choices then
-			G.GAME.orbital_choices = board_state.orbital_choices
-		end
-		if board_state.base_hands ~= nil then
-			G.GAME.round_resets.hands = tonumber(board_state.base_hands) or G.GAME.round_resets.hands
-		end
-		if board_state.base_discards ~= nil then
-			G.GAME.round_resets.discards = tonumber(board_state.base_discards) or G.GAME.round_resets.discards
-		end
-		if board_state.temp_handsize ~= nil then
-			G.GAME.round_resets.temp_handsize = tonumber(board_state.temp_handsize) or G.GAME.round_resets.temp_handsize
-		end
-	end
-
-	if board_state.probabilities_normal ~= nil and G.GAME and G.GAME.probabilities then
-		G.GAME.probabilities.normal = tonumber(board_state.probabilities_normal) or 1
-	end
-	if board_state.discount_percent ~= nil and G.GAME then
-		G.GAME.discount_percent = tonumber(board_state.discount_percent) or 0
-	end
-	if board_state.interest_cap ~= nil and G.GAME then
-		G.GAME.interest_cap = tonumber(board_state.interest_cap) or 25
-	end
-	if board_state.last_tarot_planet and G.GAME then
-		G.GAME.last_tarot_planet = board_state.last_tarot_planet
-	end
-
-	-- Sync Poker Hands
-	if board_state.hands and G.GAME then
-		reset_hands_to_base()
-		G.GAME.hands = G.GAME.hands or {}
-		for name, h_info in pairs(board_state.hands) do
-			if G.GAME.hands[name] then
-				if h_info.level ~= nil then G.GAME.hands[name].level = to_game_number(h_info.level, G.GAME.hands[name].level) end
-				if h_info.chips ~= nil then G.GAME.hands[name].chips = to_game_number(h_info.chips, G.GAME.hands[name].chips) end
-				if h_info.mult ~= nil then G.GAME.hands[name].mult = to_game_number(h_info.mult, G.GAME.hands[name].mult) end
-				if h_info.s_chips ~= nil then G.GAME.hands[name].s_chips = to_game_number(h_info.s_chips, G.GAME.hands[name].s_chips) end
-				if h_info.s_mult ~= nil then G.GAME.hands[name].s_mult = to_game_number(h_info.s_mult, G.GAME.hands[name].s_mult) end
-				if h_info.l_chips ~= nil then G.GAME.hands[name].l_chips = to_game_number(h_info.l_chips, G.GAME.hands[name].l_chips) end
-				if h_info.l_mult ~= nil then G.GAME.hands[name].l_mult = to_game_number(h_info.l_mult, G.GAME.hands[name].l_mult) end
-				if h_info.played ~= nil then G.GAME.hands[name].played = tonumber(h_info.played) or 0 end
-				if h_info.played_this_round ~= nil then G.GAME.hands[name].played_this_round = tonumber(h_info.played_this_round) or 0 end
-				if h_info.visible ~= nil then G.GAME.hands[name].visible = not not h_info.visible end
-				if h_info.order ~= nil then G.GAME.hands[name].order = tonumber(h_info.order) or G.GAME.hands[name].order end
-			else
-				G.GAME.hands[name] = {
-					level = to_game_number(h_info.level, 1),
-					chips = to_game_number(h_info.chips, 0),
-					mult = to_game_number(h_info.mult, 0),
-					s_chips = to_game_number(h_info.s_chips, 0),
-					s_mult = to_game_number(h_info.s_mult, 0),
-					l_chips = to_game_number(h_info.l_chips, 0),
-					l_mult = to_game_number(h_info.l_mult, 0),
-					played = tonumber(h_info.played) or 0,
-					played_this_round = tonumber(h_info.played_this_round) or 0,
-					visible = not not h_info.visible,
-					order = tonumber(h_info.order) or 1,
-				}
-			end
-		end
-	end
-
-	-- Collected skip tags (Investment etc.) must be B's before the select
-	-- UI spawns. Leaving A's tags here is what made B still "use" A's skips.
-	-- evaluate_round's Tag:yep removes Investment; eval_pre is the list from
-	-- the start of that call so the spectator still has a row to show.
-	local tag_source = board_state.tags
-	if restoring_eval and eval_pre and type(eval_pre.tags) == "table" then
-		tag_source = eval_pre.tags
-	end
-	if tag_source then
-		if G.GAME.tags then
-			for i = #G.GAME.tags, 1, -1 do
-				local existing = G.GAME.tags[i]
-				pcall(function()
-					if existing and existing.remove then
-						existing:remove()
-					end
-				end)
-			end
-		end
-		G.GAME.tags = {}
-		for _, tag_info in ipairs(tag_source) do
-			if tag_info and tag_info.key and not tag_info.triggered then
-				pcall(function()
-					local tag = Tag(tag_info.key)
-					tag.from_load = true
-					if add_tag then
-						add_tag(tag)
-					else
-						G.GAME.tags[#G.GAME.tags + 1] = tag
-					end
-				end)
-			end
-		end
-	end
-
-	-- 2. Sync Jokers (cleanly remove old cards and instantiate player's exact cards)
-	if G.jokers then
-		wipe_card_area(G.jokers)
-		for _, j_info in ipairs(board_state.jokers or {}) do
-			if j_info.key and G.P_CENTERS[j_info.key] then
-				local empty_card = (G.P_CARDS and G.P_CARDS.empty) or {}
-				local card = Card(G.jokers.T.x, G.jokers.T.y, G.CARD_W, G.CARD_H, empty_card, G.P_CENTERS[j_info.key])
-				if j_info.sort_id then card.sort_id = tonumber(j_info.sort_id) or j_info.sort_id end
-				if j_info.edition then card:set_edition(j_info.edition, true) end
-				if j_info.eternal then card:set_eternal(true) end
-				if j_info.pinned then card.pinned = true end
-				if j_info.rental then card:set_rental(true) end
-				if j_info.perishable then card:set_perishable(true) end
-				if j_info.extra and card.ability then card.ability.extra = j_info.extra end
-				if j_info.mult and card.ability then card.ability.mult = j_info.mult end
-				if j_info.h_mult and card.ability then card.ability.h_mult = j_info.h_mult end
-				if j_info.h_chips and card.ability then card.ability.h_chips = j_info.h_chips end
-				if j_info.x_mult and card.ability then card.ability.x_mult = j_info.x_mult end
-				if j_info.hands_played and card.ability then card.ability.hands_played = j_info.hands_played end
-				if j_info.discards_used and card.ability then card.ability.discards_used = j_info.discards_used end
-				G.jokers:emplace(card)
-			end
-		end
-		if G.jokers.align_cards then
-			G.jokers:align_cards()
-		end
-		if G.jokers.hard_set_cards then
-			G.jokers:hard_set_cards()
-		end
-	end
-
-	-- 3. Sync Consumables
-	if G.consumeables and board_state.consumeables then
-		for i = #G.consumeables.cards, 1, -1 do
-			local c = G.consumeables.cards[i]
-			c:remove()
-		end
-		G.consumeables.cards = {}
-		for _, c_info in ipairs(board_state.consumeables) do
-			if c_info.key and G.P_CENTERS[c_info.key] then
-				local empty_card = (G.P_CARDS and G.P_CARDS.empty) or {}
-				local card = Card(G.consumeables.T.x, G.consumeables.T.y, G.CARD_W, G.CARD_H, empty_card, G.P_CENTERS[c_info.key])
-				if c_info.sort_id then card.sort_id = tonumber(c_info.sort_id) or c_info.sort_id end
-				if c_info.edition then card:set_edition(c_info.edition, true) end
-				G.consumeables:emplace(card)
-			end
-		end
-		G.consumeables:align_cards()
-		G.consumeables:hard_set_cards()
-	end
-
-	-- Determine target state and pack status early so CardArea alignments
-	-- (especially G.hand during booster packs) know the correct layout branch.
-	local target_state = tonumber(board_state.state) or board_state.state
-	local is_pack_state = is_booster_pack_state(target_state)
-	if is_pack_state then
-		restore_opened_booster(board_state)
-		local has_cards = board_state.pack_cards and #board_state.pack_cards > 0
-		if not opened_booster_center() and not has_cards then
-			teardown_pack_fx()
-			if SMODS then
-				SMODS.OPENED_BOOSTER = nil
-			end
-			is_pack_state = false
-			target_state = tonumber(board_state.pack_interrupt)
-				or ((board_state.shop_cards and #board_state.shop_cards > 0) and G.STATES.SHOP)
-				or G.STATES.BLIND_SELECT
-			remove_ui_box_safely("shop")
-			remove_ui_box_safely("SHOP_SIGN")
+			SPECTATOR.eval_hold = false
 			clear_pack_return_latch()
-		end
-	end
-
-	-- Snap G.hand to resting or round-play position before syncing hand cards
-	if G.hand and G.hand.T and G.hand.VT and G.TILE_H and G.hand.T.h then
-		local in_round = not G.deck_preview and (target_state == G.STATES.SELECTING_HAND or target_state == G.STATES.DRAW_TO_HAND)
-		local desired_y = G.TILE_H - G.hand.T.h - 1.9 * (in_round and 1 or 0)
-		G.hand.T.y = desired_y
-		G.hand.VT.y = desired_y
-	end
-
-	if target_state then
-		G.STATE = target_state
-	end
-
-	-- 4. Sync Hand Cards
-	if G.hand and board_state.hand then
-		rebuild_area_cards(G.hand, board_state.hand)
-	end
-
-	-- 5. Sync Blind (must be the target's identity before ROUND_EVAL rebuilds).
-	-- set_blind queues HUD slide-in events; only do that while they are
-	-- actually in a round. On blind select / shop, park the HUD like vanilla.
-	if board_state.blind_on_deck then
-		G.GAME.blind_on_deck = board_state.blind_on_deck
-	end
-	if is_playing_round_state(board_state.state) then
-		restore_blind_from_snapshot(board_state.blind, board_state)
-		if restoring_eval and G.GAME.blind then
-			if eval_pre and eval_pre.blind_dollars ~= nil then
-				G.GAME.blind.dollars = to_game_number(eval_pre.blind_dollars, G.GAME.blind.dollars)
+			SPECTATOR.current_step = tonumber(board_state.step) or SPECTATOR.current_step
+			safe_call(MP.UI and MP.UI.reapply_active_multiplayer_blind_ui)
+			safe_call(MP.UI and MP.UI.show_enemy_location)
+			safe_call(MP.SYNC and MP.SYNC.TEAM_CARD and MP.SYNC.TEAM_CARD.flush_startup_remote_changes)
+			safe_call(MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.rebuild_spectator_phantoms)
+			if not (MP.REPLAY and MP.REPLAY.is_playing) then
+				safe_call(MP.UI and MP.UI.show_spectator_viewport, SPECTATOR.target_player_id, SPECTATOR.target_username)
 			end
-			if eval_pre and eval_pre.blind_chips ~= nil and eval_pre.blind_chips ~= 0 then
-				G.GAME.blind.chips = to_game_number(eval_pre.blind_chips, G.GAME.blind.chips)
+			if MP.TESTING and MP.TESTING.log_spectator then
+				local areas = board_state.run and board_state.run.cardAreas or {}
+				local h_count = (areas.hand and areas.hand.cards and #areas.hand.cards) or 0
+				local d_count = (areas.deck and areas.deck.cards and #areas.deck.cards) or 0
+				MP.TESTING.log_spectator("SNAP", "applied", string.format("step=%s st=%s hand=%d deck=%d",
+					tostring(board_state.step or ""),
+					tostring(board_state.run and board_state.run.STATE or ""),
+					h_count, d_count))
 			end
-			if eval_pre and eval_pre.chip_text and eval_pre.chip_text ~= "" and eval_pre.chip_text ~= "0" then
-				G.GAME.blind.chip_text = eval_pre.chip_text
-			end
-			local is_pvp = (G.GAME.blind and (G.GAME.blind.pvp or G.GAME.blind.name == "bl_mp_nemesis"))
-				or (MP.is_pvp_boss and MP.is_pvp_boss())
-				or (MP.is_pvp and MP.is_pvp())
-				or (MP.GAME and (MP.GAME.end_pvp or MP.GAME.pvp))
-			if is_pvp and (not G.GAME.blind.chip_text or G.GAME.blind.chip_text == "" or G.GAME.blind.chip_text == "0") and MP.UI and MP.UI.get_pvp_score_to_beat then
-				local score_int, score_text = MP.UI.get_pvp_score_to_beat()
-				if score_text and score_text ~= "" and score_text ~= "0" then
-					G.GAME.blind.chip_text = score_text
-					if (not G.GAME.blind.chips or G.GAME.blind.chips == 0) and score_int then
-						G.GAME.blind.chips = (MP.INSANE_INT and MP.INSANE_INT.to_safe_number(score_int)) or G.GAME.blind.chips
-					elseif (not G.GAME.blind.chips or G.GAME.blind.chips == 0) and score_text then
-						local num = tonumber((string.gsub(tostring(score_text), ",", "")))
-						if num then G.GAME.blind.chips = num end
-					end
-				end
-			end
-		end
-		local last = (eval_pre and {
-			boss = eval_pre.last_blind_boss,
-			name = eval_pre.last_blind_name,
-		}) or board_state.last_blind
-		if last then
-			G.GAME.last_blind = {
-				boss = not not last.boss,
-				name = last.name,
-			}
-		end
-	else
-		park_blind_hud()
-	end
-	if MP.OPPONENTS and MP.OPPONENTS.refresh_primary_enemy_view then
-		pcall(MP.OPPONENTS.refresh_primary_enemy_view)
-	end
-
-	-- Pool/shop-roll inputs must land BEFORE the state UI transitions below:
-	-- create_UIBox_shop sizes G.shop_jokers from G.GAME.shop.joker_max, so
-	-- restoring inputs after the rebuild crams overstocked rows into a
-	-- two-slot-wide area. Vanilla applies these values during start_run,
-	-- long before any shop UI exists. The RNG state itself is restored
-	-- AFTER those rebuilds (see restore_shop_pseudorandom).
-	pcall(restore_shop_sim_inputs, board_state)
-
-	-- 6. State UI Transition & Cleanup
-	-- G.blind_select and G.blind_prompt_box are managed as a pair: vanilla
-	-- indexes both whenever either exists, so they are only ever removed
-	-- together.
-	if not is_pack_state then
-		teardown_pack_fx()
-		if SMODS then
-			SMODS.OPENED_BOOSTER = nil
-		end
-	end
-	remove_ui_box_safely("deck_preview")
-
-	if target_state then
-		G.STATE = target_state
-		if
-			target_state == G.STATES.SELECTING_HAND
-			or target_state == G.STATES.HAND_PLAYED
-			or target_state == G.STATES.DRAW_TO_HAND
-			or target_state == G.STATES.PLAY_TAROT
-		then
-			remove_ui_box_safely("blind_select")
-			remove_ui_box_safely("blind_prompt_box")
-			remove_ui_box_safely("shop")
-			remove_ui_box_safely("SHOP_SIGN")
-			remove_ui_box_safely("round_eval")
-			if target_state == G.STATES.HAND_PLAYED or target_state == G.STATES.DRAW_TO_HAND then
-				G.STATE = G.STATES.SELECTING_HAND
-				G.STATE_COMPLETE = false
-			end
-		elseif target_state == G.STATES.BLIND_SELECT then
-			remove_ui_box_safely("shop")
-			remove_ui_box_safely("SHOP_SIGN")
-			remove_ui_box_safely("round_eval")
-			remove_ui_box_safely("blind_select")
-			remove_ui_box_safely("blind_prompt_box")
-			-- Do not call update_blind_select here. Vanilla Game:update
-			-- builds the overlay once when STATE_COMPLETE is false. Kicking
-			-- it ourselves stacked with that update and with failed HUD
-			-- majors that retry every tick.
-			G.STATE_COMPLETE = false
-		elseif target_state == G.STATES.SHOP then
-			remove_ui_box_safely("blind_select")
-			remove_ui_box_safely("blind_prompt_box")
-			remove_ui_box_safely("round_eval")
-			remove_ui_box_safely("shop")
-			remove_ui_box_safely("SHOP_SIGN")
-			if G.update_shop then
-				G.STATE_COMPLETE = false
-				pcall(function()
-					G:update_shop(0.016)
-				end)
-			end
-		elseif is_pack_state then
-			local interrupt = tonumber(board_state.pack_interrupt) or board_state.pack_interrupt
-			if not interrupt then
-				if board_state.shop_cards and #board_state.shop_cards > 0 then
-					interrupt = G.STATES.SHOP
-				else
-					interrupt = G.STATES.BLIND_SELECT
-				end
-			end
-			SPECTATOR.pack_interrupt = interrupt
-			if board_state.shop_cards and #board_state.shop_cards > 0 then
-				SPECTATOR.cached_pack_return_shop_cards = board_state.shop_cards
-				SPECTATOR.cached_pack_return_round = board_state.round
-			end
-			remove_ui_box_safely("round_eval")
-			remove_ui_box_safely("blind_select")
-			remove_ui_box_safely("blind_prompt_box")
-			park_shop_for_pack()
-			if G and G.GAME then
-				G.GAME.PACK_INTERRUPT = interrupt
-			end
-			local pack_ok = rebuild_pack_ui(target_state, board_state)
-			G.STATE = target_state
-			G.STATE_COMPLETE = not not pack_ok
-		elseif target_state == G.STATES.ROUND_EVAL or target_state == G.STATES.NEW_ROUND then
-			remove_ui_box_safely("blind_select")
-			remove_ui_box_safely("blind_prompt_box")
-			remove_ui_box_safely("shop")
-			remove_ui_box_safely("SHOP_SIGN")
-			remove_ui_box_safely("deck_preview")
-			remove_ui_box_safely("round_eval")
-			SPECTATOR.eval_hold = true
-			if target_state == G.STATES.ROUND_EVAL then
-				rebuild_round_eval_ui()
-			else
-				G.STATE = G.STATES.BLIND_SELECT
-				G.STATE_COMPLETE = true
-			end
-		end
-	end
-
-	-- 7. Stamp shop cards only onto an actual shop screen. Pack snapshots
-	-- park the existing shop; blind select must never inherit shop_cards.
-	if target_state == G.STATES.SHOP
-		and board_state.shop_cards
-		and #board_state.shop_cards > 0
-	then
-		apply_stream_shop(board_state.shop_cards, board_state.round)
-	end
-
-	-- 8. Deep state (only present in full snapshots)
-	if board_state.deck and G.deck then
-		rebuild_area_cards(G.deck, board_state.deck)
-	end
-	if board_state.discard and G.discard then
-		rebuild_area_cards(G.discard, board_state.discard)
-	end
-	refresh_playing_cards()
-	if board_state.vouchers_used then
-		G.GAME.used_vouchers = board_state.vouchers_used
-	end
-	if board_state.joker_slots and G.jokers and G.jokers.config then
-		G.jokers.config.card_limit = tonumber(board_state.joker_slots) or G.jokers.config.card_limit
-	end
-	if board_state.consumeable_slots and G.consumeables and G.consumeables.config then
-		G.consumeables.config.card_limit = tonumber(board_state.consumeable_slots) or G.consumeables.config.card_limit
-	end
-	if G.hand and G.hand.config then
-		apply_snapshot_hand_size(board_state)
-		-- SMODS tracks hand limits in card_limits.old_slots / total_slots.
-		-- A snapshot rebuild that only sets card_limit leaves old_slots nil,
-		-- and Hanged Man's deletion then crashes handle_card_limit on
-		-- `nil < number`. Ensure the table is coherent.
-		if G.hand.config.card_limits then
-			if G.hand.config.card_limits.total_slots == nil then
-				G.hand.config.card_limits.total_slots = G.hand.config.card_limits.base or G.hand.config.card_limit or 8
-			end
-			if G.hand.config.card_limits.old_slots == nil then
-				G.hand.config.card_limits.old_slots = G.hand.config.card_limits.total_slots
-			end
-		end
-	end
-	if G.jokers and G.jokers.config and G.jokers.config.card_limits and G.jokers.config.card_limits.old_slots == nil then
-		G.jokers.config.card_limits.old_slots = G.jokers.config.card_limits.total_slots or G.jokers.config.card_limit
-	end
-	if G.consumeables and G.consumeables.config and G.consumeables.config.card_limits then
-		if G.consumeables.config.card_limits.total_slots == nil or board_state.consumeable_slots ~= nil then
-			G.consumeables.config.card_limits.total_slots = G.consumeables.config.card_limit or 2
-		end
-		if G.consumeables.config.card_limits.old_slots == nil or board_state.consumeable_slots ~= nil then
-			G.consumeables.config.card_limits.old_slots = G.consumeables.config.card_limits.total_slots
-		end
-	end
-	if board_state.round_special_cards and G.GAME and G.GAME.current_round then
-		for k, v in pairs(board_state.round_special_cards) do
-			G.GAME.current_round[k] = v
-		end
-	end
-
-	-- 9. Recalculate HUD & Blind HUD
-	if G.HUD and G.HUD.recalculate then
-		G.HUD:recalculate()
-	end
-	if G.HUD_blind and G.HUD_blind.recalculate then
-		G.HUD_blind:recalculate()
-	end
-	if target_state ~= G.STATES.ROUND_EVAL and MP.UI and MP.UI.update_blind_HUD then
-		MP.UI.update_blind_HUD()
-	end
-	if should_show_blind_hud(target_state) then
-		show_blind_hud_plaque()
-	end
-	if board_state.location and MP.GAME then
-		MP.GAME.location = board_state.location
-	end
-	-- Restore the opponent's location as well as the watched player's board.
-	-- Location actions update it between checkpoints, including during blinds.
-	if MP.GAME and board_state.pvp_enemy then
-		local enemy = MP.GAME.enemy or {}
-		MP.GAME.enemy = enemy
-		if board_state.pvp_enemy.raw_location ~= nil then
-			enemy.raw_location = board_state.pvp_enemy.raw_location
-		end
-		if board_state.pvp_enemy.location ~= nil then
-			enemy.location = board_state.pvp_enemy.location
-		end
-	end
-	local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH
-	if match_domain and board_state.match and match_domain.apply_replay_state then
-		match_domain.apply_replay_state(board_state.match)
-		if match_domain.apply_replay_lobby and board_state.lobby then
-			match_domain.apply_replay_lobby(board_state.lobby)
-		end
-		if MP.DOMAIN and MP.DOMAIN.TEAMS and MP.DOMAIN.TEAMS.recalculate_state then
-			MP.DOMAIN.TEAMS.recalculate_state()
-		end
-		if MP.OPPONENTS and MP.OPPONENTS.refresh_primary_enemy_view then
-			MP.OPPONENTS.refresh_primary_enemy_view()
-		end
-	end
-	if MP.UI and MP.UI.show_enemy_location then
-		MP.UI.show_enemy_location()
-	end
-
-	end)
-
-	if not snapshot_ok then
-		SPECTATOR.applying_snapshot = false
-		return false, tostring(snapshot_err)
-	end
-
-	-- After the last clear_queue (round-eval rebuild), snap colours so a
-	-- deleted ease cannot leave the previous boss room colour stuck.
-	refresh_spectated_blind_backdrop(board_state.state or (G and G.STATE))
-
-	if MP.UI and MP.UI.reapply_active_multiplayer_blind_ui then
-		pcall(MP.UI.reapply_active_multiplayer_blind_ui)
-	end
-
-	SPECTATOR.current_step = board_state.step or SPECTATOR.current_step
-	pcall(restore_shop_pseudorandom, board_state)
-	if board_state.sort_id ~= nil then
-		G.sort_id = tonumber(board_state.sort_id) or G.sort_id
-	end
-	SPECTATOR.shop_joker_queue = nil
-	SPECTATOR.applying_snapshot = false
-
-	if MP.TESTING and MP.TESTING.log_spectator then
-		local h_count = (G and G.hand and G.hand.cards and #G.hand.cards) or 0
-		local d_count = (G and G.deck and G.deck.cards and #G.deck.cards) or 0
-		local disc_left = (G and G.GAME and G.GAME.current_round and G.GAME.current_round.discards_left) or "?"
-		MP.TESTING.log_spectator("SNAP", "applied", string.format("step=%s st=%s hand=%d deck=%d disc=%s",
-			tostring(board_state.step or ""), tostring(board_state.state or ""),
-			h_count, d_count, tostring(disc_left)))
-	end
-	if MP.SYNC and MP.SYNC.TEAM_CARD and MP.SYNC.TEAM_CARD.flush_startup_remote_changes then
-		pcall(MP.SYNC.TEAM_CARD.flush_startup_remote_changes)
-	end
-	if MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.apply_snapshot_phantoms then
-		pcall(MP.NETWORKING_INTERNAL.apply_snapshot_phantoms, board_state.phantoms)
-	elseif MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.rebuild_spectator_phantoms then
-		pcall(MP.NETWORKING_INTERNAL.rebuild_spectator_phantoms)
-	end
-	if SPECTATOR.is_catching_up then
-		finish_catch_up()
-	end
-	return true
+			if SPECTATOR.is_catching_up then finish_catch_up() else SPECTATOR.is_catching_up = false end
+		end,
+	})
+	if not accepted then SPECTATOR.applying_snapshot = false end
+	return accepted, err
 end
 
 function SPECTATOR.handle_spectator_history(payload)
@@ -3899,7 +2118,14 @@ function SPECTATOR.handle_spectator_action_stream(parsed_action)
 		return
 	end
 
-	local normalized, normalize_err = normalize_replay_action(action_obj)
+	-- Settlement markers are verification metadata, not actions: attach them
+	-- to the executor so the next stable boundary proves the post-action state.
+	if action_obj.settled == true and type(action_obj.sequence) == "number" then
+		MP.REPLAY_EXECUTOR.attach_settled(action_obj.sequence, action_obj.verification)
+		return
+	end
+
+	local normalized, normalize_err = MP.REPLAY_EXECUTOR.normalize(action_obj)
 	if not normalized then
 		if MP.UTILS and MP.UTILS.trace_gameplay then
 			MP.UTILS.trace_gameplay("spectator", "action_envelope_rejected", { error = normalize_err, level = "error" })
@@ -3907,21 +2133,25 @@ function SPECTATOR.handle_spectator_action_stream(parsed_action)
 		return
 	end
 	action_obj = normalized
-	local step = tonumber(action_obj.step or parsed_action.stepIndex)
+	-- Unnumbered derived stream events arrive with stepIndex = 0 and no envelope
+	-- sequence; treat step < 1 as unnumbered instead of dropping <= current_step.
+	local stream_step = tonumber(parsed_action.stepIndex)
+	local step = tonumber(action_obj.step) or (stream_step and stream_step >= 1 and stream_step or nil)
+	action_obj.step = step
 	if step and step <= SPECTATOR.current_step then return end
 	if SPECTATOR.is_catching_up then
 		SPECTATOR.pending_actions[#SPECTATOR.pending_actions + 1] = action_obj
 		return
 	end
-	local queue = SPECTATOR.pending_replay_queue or {}
-	if #queue > 0 or sim_busy(action_obj.type) or (step and step > SPECTATOR.current_step + 1) then
+	local queue = MP.REPLAY_EXECUTOR.queue
+	if #queue > 0 or MP.REPLAY_EXECUTOR.is_busy(action_obj.type) or (step and step > SPECTATOR.current_step + 1) then
 		SPECTATOR.enqueue_replay_action(action_obj.type, action_obj.data, step, nil, action_obj.verification, action_obj.settledVerification)
 		return
 	end
 
 	local executed, err = SPECTATOR.execute_action(action_obj)
 	if executed == false then
-		fail_queued_action(action_obj, err)
+		MP.REPLAY_EXECUTOR.fail(action_obj, err)
 	end
 end
 
@@ -3942,15 +2172,15 @@ function SPECTATOR.handle_spectator_receive_snapshot(payload)
 	end
 	SPECTATOR.pending_snapshot_payload = nil
 
-	local ok, board_state = pcall(json.decode, payload.snapshotData)
-	if not (ok and board_state) then
+	local ok, decoded = pcall(json.decode, payload.snapshotData)
+	if not (ok and type(decoded) == "table") then
 		return
 	end
 
 	-- Applying a snapshot rebuilds the whole board; duplicates (server push
-	-- racing a client request) and stale steps are dropped so a single
-	-- switch applies exactly one snapshot.
-	local snapshot_step = tonumber(board_state.step)
+	-- racing a client request) and stale steps are dropped before unpacking
+	-- so a single switch applies exactly one snapshot.
+	local snapshot_step = tonumber(decoded.step)
 	local fingerprint = {
 		target = tostring(payload.targetPlayerId or SPECTATOR.target_player_id),
 		step = snapshot_step,
@@ -3969,30 +2199,45 @@ function SPECTATOR.handle_spectator_receive_snapshot(payload)
 
 	-- Discard invalid mid-animation snapshots (HAND_PLAYED or DRAW_TO_HAND)
 	-- to prevent corrupting local state with missing/drawing cards.
-	local raw_st = tonumber(board_state.state) or board_state.state
+	local raw_state_val = decoded.state or (decoded.run and decoded.run.STATE)
+	local raw_st = tonumber(raw_state_val) or raw_state_val
 	if G and G.STATES and (raw_st == G.STATES.HAND_PLAYED or raw_st == G.STATES.DRAW_TO_HAND) then
 		if MP.TESTING and MP.TESTING.log_spectator then
-			MP.TESTING.log_spectator("SNAP", "reject_mid_anim", string.format("st=%s hand=%d",
-				tostring(raw_st), (board_state.hand and #board_state.hand) or 0))
+			MP.TESTING.log_spectator("SNAP", "reject_mid_anim", string.format("st=%s", tostring(raw_st)))
 		end
 		return
+	end
+
+	local board_state = decoded
+	if decoded.encoding == "mp.str_pack.v1" and type(decoded.data) == "string" then
+		if not (MP.UTILS and MP.UTILS.str_decode_and_unpack) then
+			return
+		end
+		local unpacked, unpack_err = MP.UTILS.str_decode_and_unpack(decoded.data, "spectator.snapshot")
+		if type(unpacked) ~= "table" then
+			if MP.UTILS and MP.UTILS.trace_gameplay then
+				MP.UTILS.trace_gameplay("spectator", "snapshot_unpack_failed", { error = unpack_err, level = "warn" })
+			end
+			return
+		end
+		board_state = unpacked
 	end
 
 	-- The snapshot is the target's authoritative post-action board, so any
 	-- streamed action still waiting to become replayable is already baked
 	-- into it; keeping them would only replay stale work on top.
-	if SPECTATOR.pending_replay_queue and #SPECTATOR.pending_replay_queue > 0 then
-		SPECTATOR.pending_replay_queue = {}
+	if #MP.REPLAY_EXECUTOR.queue > 0 then
+		MP.REPLAY_EXECUTOR.clear()
 	end
 
 	if MP.TESTING and MP.TESTING.log_spectator then
 		local tgt_short = tostring(payload.targetPlayerId or SPECTATOR.target_player_id):sub(1, 8)
-		local h_count = (board_state.hand and #board_state.hand) or 0
-		local d_count = (board_state.deck and #board_state.deck) or 0
-		local disc_left = board_state.discards_left or "?"
-		MP.TESTING.log_spectator("SNAP", "recv", string.format("tgt=%s step=%s st=%s hand=%d deck=%d disc=%s",
-			tgt_short, tostring(snapshot_step or ""), tostring(board_state.state or ""),
-			h_count, d_count, tostring(disc_left)))
+		local areas = board_state.run and board_state.run.cardAreas or {}
+		local h_count = (areas.hand and areas.hand.cards and #areas.hand.cards) or 0
+		local d_count = (areas.deck and areas.deck.cards and #areas.deck.cards) or 0
+		MP.TESTING.log_spectator("SNAP", "recv", string.format("tgt=%s step=%s st=%s hand=%d deck=%d bytes=%d",
+			tgt_short, tostring(snapshot_step or board_state.step or ""), tostring(raw_st or ""),
+			h_count, d_count, #payload.snapshotData))
 	end
 
 	local applied = SPECTATOR.apply_live_board_state(board_state)
@@ -4080,6 +2325,14 @@ end
 -- The watched match finished (server 'matchEnded'): leave the board and show
 -- the end-game overlay, which offers Spectate-again and Return to Lobby.
 function SPECTATOR.handle_match_ended()
+	local target_id = SPECTATOR.target_player_id or SPECTATOR.last_target_player_id
+	if SPECTATOR.target_player_id then
+		SPECTATOR.last_target_player_id = SPECTATOR.target_player_id
+	end
+	if target_id and MP.UI and MP.UI.prepare_spectator_end_game_view then
+		MP.UI.prepare_spectator_end_game_view(target_id)
+		SPECTATOR.preserve_end_game_view_once = true
+	end
 	SPECTATOR.stop_spectating()
 	if MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.handle_match_ended_runtime then
 		MP.NETWORKING_INTERNAL.handle_match_ended_runtime()

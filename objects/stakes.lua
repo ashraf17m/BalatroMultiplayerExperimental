@@ -198,22 +198,6 @@ MP.STAKES.register_alt_stake({
 	colour = HEX("F2D955"),
 })
 
-if MP.EXPERIMENTAL.alt_stakes and not MP._extra_reroll_cost_patch_installed then
-	MP._extra_reroll_cost_patch_installed = true
-	local calculate_reroll_cost_ref = calculate_reroll_cost
-	function calculate_reroll_cost(skip_increment)
-		calculate_reroll_cost_ref(skip_increment)
-		if G.GAME.modifiers and G.GAME.modifiers.mp_extra_reroll_increment then
-			if not skip_increment then
-				G.GAME.current_round.reroll_cost_increase = G.GAME.current_round.reroll_cost_increase
-					+ G.GAME.modifiers.mp_extra_reroll_increment
-			end
-			G.GAME.current_round.reroll_cost = (G.GAME.round_resets.temp_reroll_cost or G.GAME.round_resets.reroll_cost)
-				+ G.GAME.current_round.reroll_cost_increase
-		end
-	end
-end
-
 -- === 5_jade.lua ===
 MP.STAKES.register_alt_stake({
 	name = "Jade Stake",

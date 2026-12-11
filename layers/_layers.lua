@@ -207,14 +207,14 @@ function MP.apply_default_modifiers(ruleset_short)
 end
 
 function MP.get_active_ruleset()
-	if MP.LOBBY and MP.LOBBY.code and MP.LOBBY.config then
+	if MP.in_match_context and MP.in_match_context() and MP.LOBBY and MP.LOBBY.config then
 		return MP.LOBBY.config.ruleset
 	end
 	return nil
 end
 
 function MP.get_active_gamemode()
-	if MP.LOBBY and MP.LOBBY.code and MP.LOBBY.config then
+	if MP.in_match_context and MP.in_match_context() and MP.LOBBY and MP.LOBBY.config then
 		return MP.LOBBY.config.gamemode
 	end
 	return nil
@@ -378,7 +378,10 @@ local function get_lobby_bonus_value(config, key, min_value, max_value)
 end
 
 function MP.apply_lobby_bonus_run_start_fields()
-	if not (G and G.GAME and MP.LOBBY and MP.LOBBY.code and MP.LOBBY.config) then
+	if not (
+		G and G.GAME and MP.LOBBY and MP.LOBBY.config
+		and (MP.in_match_context and MP.in_match_context())
+	) then
 		return nil
 	end
 	if G.GAME.mp_lobby_bonuses_applied then

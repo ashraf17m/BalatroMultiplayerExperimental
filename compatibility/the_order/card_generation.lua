@@ -2,16 +2,16 @@ local THE_ORDER = MP.COMPAT.THE_ORDER
 
 local original_create_card = create_card
 
-local function get_card_key_append(_type, area, _rarity, key_append)
+local function normalize_create_card_args(_type, area, _rarity, key_append)
 	if _type == "Tarot" or _type == "Planet" or _type == "Spectral" then
 		if area == G.pack_cards then
-			return _type .. "_pack"
+			return _rarity, _type .. "_pack"
 		end
-		return _type
+		return _rarity, _type
 	end
 
 	if _type == "Base" or _type == "Enhanced" then
-		return key_append
+		return _rarity, key_append
 	end
 
 	if
@@ -20,23 +20,23 @@ local function get_card_key_append(_type, area, _rarity, key_append)
 		and G.GAME.modifiers
 		and G.GAME.modifiers.enable_eternals_in_shop
 	then
-		return pseudorandom("order_jud_rarity")
+		return pseudorandom("order_jud_rarity"), nil
 	end
 
-	-- _rarity replacing key_append can be entirely removed to normalize rarity-specific
+	-- _rarity replacing key_append can be removed to normalize rarity-specific
 	-- skip tags, riff raff, and wraith with shop rarity queues.
-	return _rarity
+	return _rarity, _rarity
 end
 
 function create_card(_type, area, legendary, _rarity, skip_materialize, soulable, forced_key, key_append)
 	if MP.should_use_the_order() then
 		return THE_ORDER.with_zero_ante(function()
-			local normalized_key_append = get_card_key_append(_type, area, _rarity, key_append)
+			local normalized_rarity, normalized_key_append = normalize_create_card_args(_type, area, _rarity, key_append)
 			return original_create_card(
 				_type,
 				area,
 				legendary,
-				_rarity,
+				normalized_rarity,
 				skip_materialize,
 				soulable,
 				forced_key,

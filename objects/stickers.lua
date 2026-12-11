@@ -328,13 +328,14 @@ MP.HOOKS.register_method_hook(Card, "Card", "set_cost", "mp.persistent_sticker.s
 	end,
 })
 
-MP.HOOKS.register_method_hook(Card, "Card", "update", "mp.persistent_sticker.sell_price_label", {
-	after = function(ctx, self)
-		if self and self.ability and self.ability.mp_sticker_persistent then
-			self.sell_cost_label = self.facing == "back" and "?" or ensure_persistent_sell_price(self)
-		end
-	end,
-})
+local persistent_card_update_ref = Card.update
+function Card:update(dt)
+	persistent_card_update_ref(self, dt)
+	local ability = self and self.ability
+	if ability and ability.mp_sticker_persistent then
+		self.sell_cost_label = self.facing == "back" and "?" or ensure_persistent_sell_price(self)
+	end
+end
 
 local generate_card_ui_ref = generate_card_ui
 function generate_card_ui(_c, full_UI_table, specific_vars, card_type, badges, hide_desc, main_start, main_end, card)
@@ -356,16 +357,15 @@ SMODS.Sticker({
 	needs_enable_flag = true,
 })
 
-MP.HOOKS.register_method_hook(Card, "Card", "calculate_joker", "mp.unreliable_sticker.phantom_only_on_last_hand", {
-	before = function(ctx, self)
-		if self.ability.mp_sticker_unreliable and G.GAME.current_round.hands_left == 0 then
-			if not self.edition or self.edition.type ~= "mp_phantom" then
-				ctx.skip_original = true
-				ctx.results = { n = 0 }
-			end
+local unreliable_calculate_joker_ref = Card.calculate_joker
+function Card:calculate_joker(context, ...)
+	if self.ability.mp_sticker_unreliable and G.GAME.current_round.hands_left == 0 then
+		if not self.edition or self.edition.type ~= "mp_phantom" then
+			return
 		end
-	end,
-})
+	end
+	return unreliable_calculate_joker_ref(self, context, ...)
+end
 
 -- === 3_draining.lua ===
 SMODS.Sticker({

@@ -30,7 +30,7 @@ end
 local function is_current_pvp_blind()
 	if MP and type(MP.is_pvp_boss) == "function" and MP.is_pvp_boss() then return true end
 
-	local blind = BALATRO and (G and G.GAME and G.GAME.blind) or nil
+	local blind = G and G.GAME and G.GAME.blind or nil
 	if not blind then return false end
 
 	local blind_key = blind.config and blind.config.blind and blind.config.blind.key or blind.name

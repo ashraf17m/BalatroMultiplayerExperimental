@@ -9,24 +9,28 @@ JOURNAL.pending_by_step = JOURNAL.pending_by_step or {}
 
 local CHECKPOINT_AFTER = { SELECT_BLIND = true, CASH_OUT = true }
 
-local function trace(event, fields)
-	if MP.UTILS and MP.UTILS.trace_gameplay then MP.UTILS.trace_gameplay("replay", event, fields) end
-end
+local trace = (MP.UTILS and MP.UTILS.trace_replay) or function() end
 
 local function phase()
 	return G and G.STATE or nil
 end
 
 local function actor_id()
-	return tostring((G and G.MP_ID)
-		or (MP.LOBBY and MP.LOBBY.client and MP.LOBBY.client.id)
-		or "local")
+	return tostring((G and G.MP_ID) or "local")
 end
 
 local function can_record()
-	return MP.RECORDER and MP.RECORDER.is_recording
-		and MP.LOBBY and MP.LOBBY.code
-		and not (MP.SPECTATOR and MP.SPECTATOR.is_spectating)
+	if not (MP.RECORDER and MP.RECORDER.is_recording) then return false end
+	if MP.SPECTATOR and MP.SPECTATOR.is_spectating then return false end
+	-- Multiplayer records under the lobby code; opt-in solo runs record under
+	-- their synthetic match id without any lobby.
+	return (MP.LOBBY and MP.LOBBY.code) or MP.RECORDER.kind == "singleplayer"
+end
+
+local function match_id()
+	return tostring((MP.LOBBY and MP.LOBBY.code)
+		or (MP.RECORDER and MP.RECORDER.match_id)
+		or "local")
 end
 
 local function event_contract(action_type, source)
@@ -42,15 +46,33 @@ local function event_contract(action_type, source)
 	return entry
 end
 
+local function is_verifier_active(verifier)
+	return (MP.ENV and MP.ENV.replay_verification == true)
+		or (type(verifier) == "table" and verifier.enabled == true)
+end
+
 local function capture_pre(action_type, step)
 	local verifier = MP.TESTING and MP.TESTING.STATE_VERIFIER
-	if not (verifier and verifier.record) then return { phaseBefore = phase() } end
-	local ok, verification = pcall(verifier.record, action_type, step)
-	if not ok then
-		trace("verification_pre_failed", { step = step, action = action_type, error = verification, level = "error" })
+	if not is_verifier_active(verifier) then
 		return { phaseBefore = phase() }
 	end
-	return verification or { phaseBefore = phase() }
+	if verifier and verifier.record then
+		local ok, verification = pcall(verifier.record, action_type, step)
+		if ok and verification then
+			verification.phaseBefore = verification.phaseBefore or phase()
+			return verification
+		end
+		trace("verification_pre_failed", { step = step, action = action_type, error = verification, level = "error" })
+	end
+	local fp = MP.STATE_FINGERPRINT
+	if fp and fp.capture then
+		local ok, hash, err = pcall(fp.capture, step - 1, "before_action")
+		if ok and hash then
+			return { v = fp.VERSION, step = step, preSettledHash = hash, phaseBefore = phase() }
+		end
+		trace("verification_pre_skipped", { step = step, action = action_type, error = err })
+	end
+	return { phaseBefore = phase() }
 end
 
 function JOURNAL.prepare(action_type, payload, options)
@@ -66,6 +88,7 @@ function JOURNAL.prepare(action_type, payload, options)
 	end
 	local step = (tonumber(MP.RECORDER.step_index) or 0) + 1
 	local actor = actor_id()
+	local match = match_id()
 	local verification = capture_pre(action_type, step)
 	verification.phaseBefore = verification.phaseBefore or phase()
 	return {
@@ -77,9 +100,9 @@ function JOURNAL.prepare(action_type, payload, options)
 		entry = {
 			format = JOURNAL.FORMAT,
 			formatVersion = JOURNAL.FORMAT_VERSION,
-			matchId = tostring(MP.LOBBY.code),
+			matchId = match,
 			sequence = step,
-			eventId = tostring(MP.LOBBY.code) .. ":" .. actor .. ":" .. tostring(step),
+			eventId = match .. ":" .. actor .. ":" .. tostring(step),
 			actorId = actor,
 			source = options.source or entry.origin,
 			type = action_type,
@@ -109,7 +132,7 @@ function JOURNAL.commit(pending)
 		return nil, tostring(encoded)
 	end
 	if not (MP.REPLAY_STORE and MP.REPLAY_STORE.append_action) then return nil, "Replay storage is unavailable." end
-	local storage_ok, stored = pcall(MP.REPLAY_STORE.append_action, encoded)
+	local storage_ok, stored = pcall(MP.REPLAY_STORE.append_action, encoded, pending.entry)
 	if not storage_ok or stored == false then
 		trace("storage_failed", { step = pending.step, action = pending.type, error = stored, level = "error" })
 		return nil, "The replay action could not be stored."
@@ -140,20 +163,23 @@ end
 function JOURNAL.cancel(pending, reason)
 	if not pending then return false end
 	local verifier = MP.TESTING and MP.TESTING.STATE_VERIFIER
-	if verifier and verifier.discard then verifier.discard(pending.step) end
+	if is_verifier_active(verifier) and verifier and verifier.discard then verifier.discard(pending.step) end
 	trace("action_not_applied", { step = pending.step, action = pending.type, error = reason })
 	return true
 end
 
-function JOURNAL.mark_applied(step)
-	local pending = JOURNAL.pending_by_step[tonumber(step)]
-	if not pending then return false end
-	pending.applied = true
-	return true
+local function live_baker_active()
+	return MP.REPLAY_BAKER and MP.REPLAY_BAKER.is_live_active and MP.REPLAY_BAKER.is_live_active()
 end
 
 local function save_checkpoint(pending, snapshot)
 	if not pending.checkpoint then return true end
+	local need_upload = MP.RECORDER and MP.RECORDER.upload_match_checkpoint
+		and MP.LOBBY and MP.LOBBY.code ~= nil
+	local need_disk = not live_baker_active()
+	if not need_upload and not need_disk then
+		return true, nil, snapshot
+	end
 	if not snapshot then
 		local err
 		snapshot, err = MP.CANONICAL_STATE.capture(pending.step, "after_action")
@@ -162,26 +188,49 @@ local function save_checkpoint(pending, snapshot)
 			return false
 		end
 	end
-	local ok, stored = pcall(MP.REPLAY_STORE.capture_checkpoint, pending.step, snapshot, "after_action")
-	if not ok or stored == false then
-		trace("storage_failed", { stage = "checkpoint", step = pending.step, error = stored, level = "error" })
-		return false
+	if need_disk then
+		local ok, stored = pcall(MP.REPLAY_STORE.capture_checkpoint, pending.step, snapshot, "after_action")
+		if not ok or stored == false then
+			trace("storage_failed", { stage = "checkpoint", step = pending.step, error = stored, level = "error" })
+			return false
+		end
+		trace("checkpoint_saved", { step = pending.step, position = "after_action" })
 	end
-	trace("checkpoint_saved", { step = pending.step, position = "after_action" })
-	return true
+	if need_upload then
+		MP.RECORDER.upload_match_checkpoint(snapshot, pending.step, "after_action")
+	end
+	return true, nil, snapshot
 end
 
 local function settle(pending)
 	local verifier = MP.TESTING and MP.TESTING.STATE_VERIFIER
 	local post_verification = { phaseAfter = phase() }
 	local post_snapshot
-	if verifier and verifier.record_settled and pending.entry.verification.preSettledHash then
-		local ok, result, snapshot = pcall(verifier.record_settled, pending.type, pending.entry.verification)
-		if ok and result then
-			post_verification = result
-			post_snapshot = snapshot
+	local pre = pending.entry.verification
+	if is_verifier_active(verifier) and pre and pre.preSettledHash then
+		if verifier and verifier.record_settled then
+			local ok, result, snapshot = pcall(verifier.record_settled, pending.type, pre)
+			if ok and result then
+				post_verification = result
+				post_snapshot = snapshot
+			else
+				trace("verification_post_failed", { step = pending.step, action = pending.type, error = result, level = "error" })
+			end
 		else
-			trace("verification_post_failed", { step = pending.step, action = pending.type, error = result, level = "error" })
+			local fp = MP.STATE_FINGERPRINT
+			if fp and fp.capture then
+				local ok, hash, err, snapshot = pcall(fp.capture, pending.step, "after_action")
+				if ok and hash then
+					post_verification = {
+						v = fp.VERSION, step = pending.step,
+						preSettledHash = pre.preSettledHash, postSettledHash = hash,
+						phaseAfter = phase(),
+					}
+					post_snapshot = snapshot
+				else
+					trace("verification_post_skipped", { step = pending.step, action = pending.type, error = err })
+				end
+			end
 		end
 	end
 	post_verification.phaseAfter = post_verification.phaseAfter or phase()
@@ -197,8 +246,13 @@ local function settle(pending)
 	}
 	local ok, encoded = pcall(json.encode, completion)
 	if not ok or not (MP.REPLAY_STORE and MP.REPLAY_STORE.complete_action) then return false, encoded end
-	local storage_ok, stored = pcall(MP.REPLAY_STORE.complete_action, encoded)
+	local storage_ok, stored = pcall(MP.REPLAY_STORE.complete_action, encoded, completion)
 	if not storage_ok or stored == false then return false, stored end
+	-- Live spectators receive the settlement marker on the same stream channel
+	-- so the executor can verify the post-action boundary as it happens.
+	if pending.stream and MP.ACTIONS and MP.ACTIONS.spectator_action_stream then
+		MP.ACTIONS.spectator_action_stream(encoded, pending.step)
+	end
 	-- The initial boundary is after START_RUN, not inside Game:start_run. This
 	-- keeps restored loading locks and startup queues out of the canonical state.
 	if pending.type == "START_RUN" and MP.RECORDER and MP.RECORDER.capture_initial_snapshot then
@@ -209,15 +263,16 @@ local function settle(pending)
 	end
 	-- Completion is durable. A sparse checkpoint is an optimization, so its
 	-- failure is reported separately and can never settle this action twice.
-	local checkpoint_ok, checkpoint_err = save_checkpoint(pending, post_snapshot)
+	local checkpoint_ok, checkpoint_err, checkpoint_snapshot = save_checkpoint(pending, post_snapshot)
 	if not checkpoint_ok then
 		trace("checkpoint_failed", { step = pending.step, action = pending.type, error = checkpoint_err, level = "error" })
 	end
+	-- capture_initial_snapshot/begin_live already submitted START_RUN's initial step.
+	if pending.type ~= "START_RUN" and MP.REPLAY_BAKER and MP.REPLAY_BAKER.push_live_step then
+		MP.REPLAY_BAKER.push_live_step(pending.step, pending.type, post_snapshot or checkpoint_snapshot, pending.entry)
+	end
 	table.remove(JOURNAL.pending, 1)
 	JOURNAL.pending_by_step[pending.step] = nil
-	if MP.RECORDER and MP.RECORDER.on_action_settled then
-		MP.RECORDER.on_action_settled(pending.step, pending.type, post_snapshot)
-	end
 	trace("action_settled", {
 		step = pending.step, action = pending.type,
 		phase = post_verification.phaseAfter, hash = post_verification.postSettledHash,

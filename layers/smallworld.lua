@@ -243,5 +243,6 @@ MP.HOOKS.register_method_hook(Card, "Card", "apply_to_run", "mp.ruleset.smallwor
 })
 
 function MP.legacy_smallworld()
-	return MP.LOBBY.code and MP.LOBBY.config and MP.LOBBY.config.legacy_smallworld
+	return MP.in_match_context and MP.in_match_context()
+		and MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.legacy_smallworld
 end

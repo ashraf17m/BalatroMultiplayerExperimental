@@ -49,11 +49,21 @@ local function copy_standings_player_snapshot(player)
 	}
 end
 
+local function is_spectator_participant(player)
+	return type(player) == "table" and (
+		player.is_spectator == true
+		or player.role == "spectator"
+		or (MP and MP.is_spectator_player and MP.is_spectator_player(player) == true)
+	)
+end
+
 local function build_standings_participant_snapshot(players)
 	local snapshot = {}
 
 	for _, player in ipairs(players or {}) do
-		snapshot[#snapshot + 1] = copy_standings_player_snapshot(player)
+		if not is_spectator_participant(player) then
+			snapshot[#snapshot + 1] = copy_standings_player_snapshot(player)
+		end
 	end
 
 	return snapshot
@@ -64,10 +74,12 @@ local function build_viewable_player_snapshot(players, self_player_id)
 	local self_snapshot = nil
 
 	for _, player in ipairs(players or {}) do
-		if player.id == self_player_id then
-			self_snapshot = copy_player_snapshot(player)
-		else
-			snapshot[#snapshot + 1] = copy_player_snapshot(player)
+		if not is_spectator_participant(player) then
+			if player.id == self_player_id then
+				self_snapshot = copy_player_snapshot(player)
+			else
+				snapshot[#snapshot + 1] = copy_player_snapshot(player)
+			end
 		end
 	end
 
@@ -99,16 +111,50 @@ function END_GAME_DOMAIN.get_self_player(lobby_players, self_player_id)
 	return self_snapshot
 end
 
-function END_GAME_DOMAIN.capture_view_players(lobby_players, self_player_id, standings_players)
+local function resolve_preferred_target(snapshot, self_snapshot, preferred_target_id)
+	if preferred_target_id ~= nil then
+		for index, player in ipairs(snapshot) do
+			if player.id == preferred_target_id then
+				return index, player.id
+			end
+		end
+		if self_snapshot and self_snapshot.id == preferred_target_id then
+			return 1, self_snapshot.id
+		end
+	end
+	return 1, snapshot[1] and snapshot[1].id or (self_snapshot and self_snapshot.id or nil)
+end
+
+function END_GAME_DOMAIN.capture_view_players(lobby_players, self_player_id, standings_players, preferred_target_id)
 	local state = END_GAME_DOMAIN.ensure_view_state()
 	local standings_participants = build_standings_participant_snapshot(standings_players)
 	local snapshot, self_snapshot = build_viewable_player_snapshot(lobby_players, self_player_id)
+	local target_index, target_id = resolve_preferred_target(snapshot, self_snapshot, preferred_target_id)
 
 	state.standings_participants = standings_participants
 	state.players = snapshot
 	state.self_player = self_snapshot
-	state.target_index = 1
-	state.target_id = snapshot[1] and snapshot[1].id or (self_snapshot and self_snapshot.id or nil)
+	state.target_index = target_index
+	state.target_id = target_id
+
+	return snapshot
+end
+
+function END_GAME_DOMAIN.hydrate_view_state(options)
+	options = type(options) == "table" and options or {}
+	local state = END_GAME_DOMAIN.ensure_view_state()
+	local snapshot, self_snapshot = build_viewable_player_snapshot(options.players, options.self_player_id)
+	if not self_snapshot and type(options.self_player) == "table" and not is_spectator_participant(options.self_player) then
+		self_snapshot = copy_player_snapshot(options.self_player)
+	end
+	local standings_participants = build_standings_participant_snapshot(options.standings_participants)
+	local target_index, target_id = resolve_preferred_target(snapshot, self_snapshot, options.preferred_target_id)
+
+	state.standings_participants = standings_participants
+	state.players = snapshot
+	state.self_player = self_snapshot
+	state.target_index = target_index
+	state.target_id = target_id
 
 	return snapshot
 end

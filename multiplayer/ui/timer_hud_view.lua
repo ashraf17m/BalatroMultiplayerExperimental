@@ -49,8 +49,33 @@ local function get_timer_display_ref()
 	})
 end
 
+local function is_non_interactive_viewer()
+	return not not (
+		(MP.REPLAY and MP.REPLAY.is_playing)
+		or (MP.SPECTATOR and MP.SPECTATOR.is_spectating)
+	)
+end
+
+local function has_timer_hud_context()
+	if MP.is_singleplayer_replay and MP.is_singleplayer_replay() then
+		return false
+	end
+	local replay = MP.REPLAY
+	if replay and replay.is_playing and replay.data and replay.data.metadata and replay.data.metadata.kind == "singleplayer" then
+		return false
+	end
+	local active_match = (MP.in_match_context and MP.in_match_context())
+		or (MP.LOBBY and MP.LOBBY.code)
+		or (replay and replay.is_playing)
+	if not active_match then
+		return false
+	end
+	local config = MP.LOBBY and MP.LOBBY.config or nil
+	return not not (config and config.timer and not config.disable_live_and_timer_hud)
+end
+
 function MP.UI.cam_timer_opponent()
-	if not (MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.timer) then
+	if is_non_interactive_viewer() or not has_timer_hud_context() then
 		return false
 	end
 	if get_timer_value() <= 0 then
@@ -71,7 +96,7 @@ function MP.UI.cam_timer_opponent()
 end
 
 BALATRO.set_ui_function("mp_timer_button", function(e)
-	if is_timer_host_only_locked() then
+	if is_non_interactive_viewer() or is_timer_host_only_locked() then
 		return
 	end
 	if not (MP.UI.cam_timer_opponent and MP.UI.cam_timer_opponent()) then
@@ -99,16 +124,11 @@ local function create_timer_count_dynatext(colours)
 end
 
 function MP.UI.should_show_timer_hud()
-	return not not (
-		MP.LOBBY
-		and MP.LOBBY.code
-		and MP.LOBBY.config
-		and MP.LOBBY.config.timer
-	)
+	return has_timer_hud_context()
 end
 
 function MP.UI.timer_hud()
-	if not (MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.timer) then
+	if not has_timer_hud_context() then
 		return nil
 	end
 
@@ -193,16 +213,20 @@ function MP.UI.refresh_timer_hud_binding()
 end
 
 BALATRO.set_ui_function("set_timer_box", function(e)
-	if not (MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.timer) then
+	if not has_timer_hud_context() then
 		return
 	end
 
-	local allow_interaction = should_allow_pvp_timer_interaction()
-	if MP.UI.cam_timer_opponent then
-		allow_interaction = MP.UI.cam_timer_opponent()
-	end
-	if is_timer_host_only_locked() then
-		allow_interaction = false
+	local viewer_read_only = is_non_interactive_viewer()
+	local allow_interaction = false
+	if not viewer_read_only then
+		allow_interaction = should_allow_pvp_timer_interaction()
+		if MP.UI.cam_timer_opponent then
+			allow_interaction = MP.UI.cam_timer_opponent()
+		end
+		if is_timer_host_only_locked() then
+			allow_interaction = false
+		end
 	end
 	e.config.button = allow_interaction and "mp_timer_button" or nil
 	e.config.hover = nil
@@ -210,7 +234,7 @@ BALATRO.set_ui_function("set_timer_box", function(e)
 
 	if MP.GAME.timer_started or MP.GAME.nemesis_timer_started then
 		e.config.colour = G.C.DYN_UI.BOSS_DARK
-		if is_timer_host_only_locked() then
+		if not viewer_read_only and is_timer_host_only_locked() then
 			e.children[1].config.object.colours = { G.C.UI.TEXT_DARK }
 			return
 		end
@@ -218,7 +242,7 @@ BALATRO.set_ui_function("set_timer_box", function(e)
 		return
 	end
 
-	if allow_interaction or is_readying_pvp_blind() then
+	if not viewer_read_only and (allow_interaction or is_readying_pvp_blind()) then
 		e.config.colour = G.C.IMPORTANT
 		e.children[1].config.object.colours = { G.C.UI.TEXT_LIGHT }
 		return

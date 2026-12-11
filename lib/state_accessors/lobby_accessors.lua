@@ -15,10 +15,16 @@ local function find_lobby_player(predicate)
 	return nil
 end
 
-function MP.get_self_lobby_player()
+function MP.get_self_player_id()
 	local replay = MP.REPLAY
-	local player_id = (replay and replay.is_playing and replay.viewpoint_player_id)
-		or (G and G.MP_ID or nil)
+	if replay and replay.is_playing and replay.viewpoint_player_id ~= nil then
+		return replay.viewpoint_player_id
+	end
+	return (G and G.MP_ID or nil)
+end
+
+function MP.get_self_lobby_player()
+	local player_id = MP.get_self_player_id()
 	return find_lobby_player(function(player)
 		return player.id == player_id
 	end)
@@ -32,19 +38,6 @@ end
 
 function MP.is_spectator_player(player)
 	return not not (player and (player.is_spectator or player.role == "spectator" or player.spectator == true))
-end
-
-function MP.has_lobby_spectators()
-	local players = MP.LOBBY and MP.LOBBY.players
-	if not players then
-		return false
-	end
-	for _, player in ipairs(players) do
-		if MP.is_spectator_player(player) then
-			return true
-		end
-	end
-	return false
 end
 
 function MP.get_lobby_state_context()

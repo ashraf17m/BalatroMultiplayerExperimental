@@ -1,8 +1,7 @@
 -- Consolidated network_state_apply.lua (absorbs state_apply_runtime.lua)
 local network_state_apply = MP.STATE_APPLY or {}
 MP.STATE_APPLY = network_state_apply
-local state_apply_runtime = MP.STATE_APPLY_RUNTIME or {}
-MP.STATE_APPLY_RUNTIME = state_apply_runtime
+local state_apply_runtime = {}
 
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
@@ -270,6 +269,35 @@ function state_apply_runtime.handle_remote_money_update(money, delta, source_pla
 	call_state_effect("handle_money_update", money, delta, source_player_id)
 end
 
+-- Spectator authenticity: the spectated board's lives come from the target's
+-- authoritative ENEMY_INFO lives, never a local guess. The visible HUD already
+-- reads the primary enemy state; this keeps MP.GAME.lives (which drives
+-- elimination auto-hop and comeback) in lockstep with it. Non-PvP round losses
+-- are still produced by the local resimulation (fail_round); this reconciles to
+-- the server's authoritative value whenever it arrives.
+local function sync_spectator_lives_from_authoritative()
+	if MP.REPLAY and MP.REPLAY.is_playing then return end
+	if not (MP.SPECTATOR and MP.SPECTATOR.is_spectating and MP.GAME) then return end
+	local primary = MP.OPPONENTS and MP.OPPONENTS.get_primary_enemy_state and MP.OPPONENTS.get_primary_enemy_state()
+	if not primary then return end
+	local auth_lives = tonumber(primary.lives)
+	if auth_lives == nil then return end
+	local prev = tonumber(MP.GAME.lives)
+	if prev == auth_lives then return end
+	MP.GAME.lives = auth_lives
+	MP.GAME.team_lives = auth_lives
+	if prev and auth_lives < prev and prev > 0 then
+		local gold_on_loss = MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.gold_on_life_loss
+		if gold_on_loss == nil then gold_on_loss = true end
+		if gold_on_loss then
+			MP.GAME.comeback_bonus_given = false
+			MP.GAME.comeback_eval_pending = true
+			MP.GAME.comeback_bonus = (tonumber(MP.GAME.comeback_bonus) or 0) + 1
+		end
+		if MP.UI and MP.UI.ease_lives then MP.UI.ease_lives(auth_lives - prev) end
+	end
+end
+
 function state_apply_runtime.handle_enemy_info(update_result)
 	if not update_result then
 		return
@@ -299,6 +327,7 @@ function state_apply_runtime.handle_enemy_info(update_result)
 
 	recalculate_team_state()
 	refresh_primary_enemy_view(enemy)
+	sync_spectator_lives_from_authoritative()
 	request_match_lobby_info_refresh()
 	refresh_player_list({ force_now = true })
 
@@ -345,16 +374,7 @@ local MATCH_DOMAIN_METHODS = {
 }
 
 local function to_finite_number(value)
-	local numeric_value = tonumber(value)
-	if
-		not numeric_value
-		or numeric_value ~= numeric_value
-		or numeric_value == math.huge
-		or numeric_value == -math.huge
-	then
-		return nil
-	end
-	return numeric_value
+	return MP.PROTOCOL.try_finite_number(value)
 end
 
 local lobby_domain = load_required_domain(
@@ -456,18 +476,33 @@ function network_state_apply.lobby_player_updated(player_wire)
 end
 
 function network_state_apply.lobby_player_left(player_id, is_host, owner_player_id, assignments)
-	local snapshot_result = lobby_domain.apply_player_left(player_id, is_host, owner_player_id, assignments)
+	local function apply()
+		local snapshot_result = lobby_domain.apply_player_left(player_id, is_host, owner_player_id, assignments)
 
-	if match_domain.sync_enemies_from_lobby_snapshot then
-		match_domain.sync_enemies_from_lobby_snapshot(
-			lobby_domain.get_players(),
-			MP.LOBBY and MP.LOBBY.match_in_progress,
-			nil,
-			(G and G.MP_ID or nil)
-		)
+		if match_domain.sync_enemies_from_lobby_snapshot then
+			match_domain.sync_enemies_from_lobby_snapshot(
+				lobby_domain.get_players(),
+				MP.LOBBY and MP.LOBBY.match_in_progress,
+				nil,
+				(G and G.MP_ID or nil)
+			)
+		end
+
+		state_apply_runtime.handle_lobby_player_left(snapshot_result)
 	end
 
-	state_apply_runtime.handle_lobby_player_left(snapshot_result)
+	if
+		type(assignments) == "table"
+		and MP.LOBBY
+		and MP.LOBBY.match_in_progress
+		and MP.RECORDER
+		and MP.RECORDER.record_shared_event_application
+	then
+		return MP.RECORDER.record_shared_event_application("NEMESIS_ASSIGNMENTS_CHANGED", {
+			assignments = assignments,
+		}, apply)
+	end
+	return apply()
 end
 
 function network_state_apply.lobby_type_changed(lobby_type, players)
@@ -502,13 +537,28 @@ function network_state_apply.lobby_player_team(player_id, team_id)
 end
 
 function network_state_apply.lobby_nemesis_assignments(assignments)
-	local changed = lobby_domain.apply_nemesis_assignments(assignments)
+	local function apply()
+		local changed = lobby_domain.apply_nemesis_assignments(assignments)
 
-	if not changed then
-		return
+		if not changed then
+			return
+		end
+
+		state_apply_runtime.handle_lobby_nemesis_assignments()
 	end
 
-	state_apply_runtime.handle_lobby_nemesis_assignments()
+	if
+		type(assignments) == "table"
+		and MP.LOBBY
+		and MP.LOBBY.match_in_progress
+		and MP.RECORDER
+		and MP.RECORDER.record_shared_event_application
+	then
+		return MP.RECORDER.record_shared_event_application("NEMESIS_ASSIGNMENTS_CHANGED", {
+			assignments = assignments,
+		}, apply)
+	end
+	return apply()
 end
 
 function network_state_apply.player_info(lives, life_loss_reason, previous_lives, team)

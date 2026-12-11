@@ -51,7 +51,7 @@ local function is_voucher_card(card)
 end
 
 local function ensure_match_stats()
-	if not (MP.LOBBY and MP.LOBBY.code and MP.GAME) then return nil end
+	if not ((MP.in_match_context and MP.in_match_context()) and MP.GAME) then return nil end
 
 	MP.GAME.stats = MP.GAME.stats or {}
 	local stats = MP.GAME.stats
@@ -75,10 +75,10 @@ local function original_returned_false(ctx)
 	return ctx and ctx.results and ctx.results.n and ctx.results.n > 0 and ctx.results[1] == false
 end
 
-local function track_voucher_bought(stats, card)
-	if not (stats and is_voucher_card(card)) then return end
+local function resolve_voucher_key(card)
+	if not is_voucher_card(card) then return nil end
 
-	stats.vouchers_bought[#stats.vouchers_bought + 1] = resolve_center_key(card) or get_card_ability_name(card) or "UNKNOWN"
+	return resolve_center_key(card) or get_card_ability_name(card) or "UNKNOWN"
 end
 
 local function can_afford_shop_card(card)
@@ -132,7 +132,7 @@ MP.HOOKS.register_method_hook(Card, "Card", "sell_card", "mp.game.trace_sold_car
 		if is_spectating() then
 			return
 		end
-		if MP.LOBBY.code and MP.ACTIONS and MP.ACTIONS.sold_joker then
+		if MP.in_match_context and MP.in_match_context() and MP.ACTIONS and MP.ACTIONS.sold_joker then
 			MP.ACTIONS.sold_joker()
 		end
 	end,
@@ -171,29 +171,100 @@ MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "buy_from_shop", "mp.game.trac
 
 MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "use_card", "mp.game.trace_use_card", {
 	before = function(ctx, e)
+		ctx.mp_shop_use_purchase = nil
 		if is_spectating() then return end
 		local ref_card = e and e.config and e.config.ref_table or nil
 		if ref_card and ref_card:is(Card) and is_shop_use_purchase(ref_card) then
-			local is_voucher = is_voucher_card(ref_card)
-			local stats = add_money_spent(ref_card.cost)
-			if is_voucher then
-				track_voucher_bought(stats, ref_card)
-			end
-			send_end_game_summary_update()
+			ctx.mp_shop_use_purchase = {
+				cost = ref_card.cost,
+				voucher_key = resolve_voucher_key(ref_card),
+			}
 		end
+	end,
+	after = function(ctx)
+		local purchase = ctx.mp_shop_use_purchase
+		ctx.mp_shop_use_purchase = nil
+		if not purchase or is_spectating() or original_returned_false(ctx) then return end
+
+		local stats = add_money_spent(purchase.cost)
+		if stats and purchase.voucher_key then
+			stats.vouchers_bought[#stats.vouchers_bought + 1] = purchase.voucher_key
+		end
+		send_end_game_summary_update()
 	end,
 })
 
 MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "evaluate_round", "mp.game.end_pvp_context", {
-	before = function()
+	before = function(ctx)
+		if MP.CANONICAL_STATE and MP.CANONICAL_STATE.before_evaluate_round
+			and MP.CANONICAL_STATE.before_evaluate_round(ctx) then
+			return
+		end
 		if G.after_pvp then
 			G.after_pvp = nil
 			MP.PLATFORM.SMODS.calculate_context({ mp_end_of_pvp = true })
 		end
 	end,
 	after = function(ctx)
-		send_end_game_summary_update()
-		ctx.results = { n = 0 }
+		if MP.CANONICAL_STATE and MP.CANONICAL_STATE.after_evaluate_round then
+			MP.CANONICAL_STATE.after_evaluate_round()
+		end
+		if not (ctx and ctx.skip_original) then
+			send_end_game_summary_update()
+		end
+	end,
+})
+
+for _, transition_fn in ipairs({ "cash_out", "select_blind", "skip_blind" }) do
+	if G.FUNCS and G.FUNCS[transition_fn] then
+		local hook_pos = transition_fn == "cash_out" and "after" or "before"
+		MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", transition_fn, "mp.game.clear_eval_context_" .. transition_fn, {
+			[hook_pos] = function()
+				if MP.CANONICAL_STATE and MP.CANONICAL_STATE.clear_eval_context then
+					MP.CANONICAL_STATE.clear_eval_context()
+				end
+			end,
+		})
+	end
+end
+
+MP.HOOKS.register_method_hook(Card, "Card", "remove", "mp.game.preserve_playing_card_ids", {
+	before = function(ctx, self)
+		ctx.mp_saved_playing_card_ids = nil
+		if not (G and not G.in_delete_run and type(G.playing_cards) == "table") then
+			return
+		end
+		if not (is_spectating() or (MP.in_match_context and MP.in_match_context())) then
+			return
+		end
+		for i = 1, #G.playing_cards do
+			if G.playing_cards[i] == self then
+				-- deck_preview, view_deck, and start_run{savetext} sort G.playing_cards
+				-- in-place; compact in canonical ascending playing_card order instead.
+				table.sort(G.playing_cards, function(a, b)
+					return (tonumber(a and a.playing_card) or 0) < (tonumber(b and b.playing_card) or 0)
+				end)
+				return
+			end
+		end
+		local saved = {}
+		for i = 1, #G.playing_cards do
+			local card = G.playing_cards[i]
+			if card then
+				saved[card] = card.playing_card
+			end
+		end
+		ctx.mp_saved_playing_card_ids = saved
+	end,
+	after = function(ctx)
+		local saved = ctx and ctx.mp_saved_playing_card_ids
+		if not saved then
+			return
+		end
+		ctx.mp_saved_playing_card_ids = nil
+		for card, playing_card in pairs(saved) do
+			card.playing_card = playing_card
+		end
 	end,
 })
 

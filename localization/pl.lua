@@ -69,16 +69,6 @@ return {
 					"{C:inactive}(Obecnie {C:mult}+#2#{C:inactive} do mnoż.)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Magnes",
-				text = {
-					"Po {C:attention}#1#{} rundach,",
-					"sprzedaj tę kartę aby {C:attention}zduplikować{}",
-					"{C:attention}Jokera{} z największą wartością sprzedaży",
-					"twoiego {X:purple,C:white}Nemesis",
-					"{C:inactive}(Obecnie {C:attention}#2#{C:inactive}/#3# rund)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Pizza",
 				text = {
@@ -342,8 +332,6 @@ return {
 			k_standard_description = "Standardowy zbiór zasad, posiada karty Multiplayer oraz inne zmiany do bazowej treści, które sprawiają ulepszenia do mety Trybu Wieloosobowego.",
 			k_vanilla = "Vanilla",
 			k_vanilla_description = "Zbiór zasad Vanilla bez kart Multiplayer i bez zmian do bazowej treści gry.",
-			k_weekly = "Tygodniowe",
-			k_weekly_description = "Wyjątkowy zbiór zasad który się zmienia cotygodniowo lub codwutygodniowo. Obecny zbiór zasad: ",
 			k_tournament = "Turnejowe",
 			k_tournament_description = "Zbiór zasad dla Turnejów, taki sam jak zbiór zasad Standardowy tylko bez możliwości do zmienia opcji lobby.",
 			k_badlatro = "Badlatro",

@@ -161,7 +161,7 @@ end
 
 local function handle_speedlatro_timeout(timer)
 	timer.real = 0
-	if MP.SPECTATOR and MP.SPECTATOR.is_spectating then
+	if (MP.SPECTATOR and MP.SPECTATOR.is_spectating) or (MP.REPLAY and MP.REPLAY.is_playing) then
 		return
 	end
 	if MP.LOBBY.code then
@@ -183,18 +183,30 @@ local function handle_speedlatro_timeout(timer)
 	end
 end
 
-local function update_speedlatro_timer_display(timer)
-	MP.GAME.timer = math.max(0, math.floor(timer.real or 0))
-
+local function format_speedlatro_timer_display(seconds)
+	local clamped = math.max(0, tonumber(seconds) or 0)
 	local suffix = string.sub(
-		math.floor((timer.real + DISPLAY_DECIMAL_PADDING_SECONDS) * DISPLAY_DECIMAL_SCALE),
+		math.floor((clamped + DISPLAY_DECIMAL_PADDING_SECONDS) * DISPLAY_DECIMAL_SCALE),
 		-2
 	)
-	timer.display = math.floor(timer.real) .. "." .. suffix
+	return math.floor(clamped) .. "." .. suffix
+end
+
+local function update_speedlatro_timer_display(timer)
+	MP.GAME.timer = math.max(0, math.floor(timer.real or 0))
+	timer.display = format_speedlatro_timer_display(timer.real or 0)
 end
 
 local function tick_speedlatro_timer(dt)
 	local timer = ensure_speedlatro_timer(true)
+	if MP.is_offline_replay() then
+		-- Replay holds the recorded countdown in MP.GAME.timer across pauses and seeks;
+		-- mirror it into the Speedlatro widget instead of ticking live wall time.
+		local recorded = math.max(0, tonumber(MP and MP.GAME and MP.GAME.timer) or 0)
+		timer.real = recorded
+		timer.display = format_speedlatro_timer_display(recorded)
+		return
+	end
 	if should_tick_speedlatro_timer(timer) then
 		timer.real = timer.real - dt * get_speedlatro_timer_multiplier()
 	end
@@ -252,12 +264,14 @@ local function start_speedlatro_pvp_entry_wait(timer)
 end
 
 local function reset_speedlatro_timer_for_new_round()
-	if not MP.is_ruleset_active(RULESET_KEY) then
+	if MP.is_offline_replay() or not MP.is_ruleset_active(RULESET_KEY) then
 		return
 	end
 
-	if MP.LOBBY.code then
-		if G.GAME.round_resets.blind == G.P_BLINDS["bl_mp_nemesis"] then
+	if (MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code then
+		local pvp_choices = G.GAME.round_resets.pvp_blind_choices
+		if G.GAME.round_resets.blind == G.P_BLINDS["bl_mp_nemesis"]
+			or (pvp_choices and G.GAME.blind_on_deck and pvp_choices[G.GAME.blind_on_deck]) then
 			local timer = reset_speedlatro_timer(PVP_BLIND_TIMER_SECONDS, true, "new_round_nemesis")
 			start_speedlatro_pvp_entry_wait(timer)
 		end
@@ -268,11 +282,11 @@ local function reset_speedlatro_timer_for_new_round()
 end
 
 local function reset_speedlatro_timer_for_end_round()
-	if not MP.is_ruleset_active(RULESET_KEY) then
+	if MP.is_offline_replay() or not MP.is_ruleset_active(RULESET_KEY) then
 		return
 	end
 
-	if MP.LOBBY.code then
+	if (MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code then
 		if MP.is_pvp_boss() then
 			reset_speedlatro_timer(BASE_TIMER_SECONDS, true, "end_round_pvp_boss")
 		end

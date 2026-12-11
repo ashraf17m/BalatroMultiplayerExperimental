@@ -14,9 +14,24 @@ function MP.UI.UTILS.create_row(config, nodes)
 	return { n = G.UIT.R, config = config, nodes = nodes or {} }
 end
 
+-- Creates a column container
 local function create_column(config, nodes)
 	config = config or {}
 	return { n = G.UIT.C, config = config, nodes = nodes or {} }
+end
+
+MP.UI.UTILS.create_column = create_column
+
+-- Safely localizes a key, returning fallback if missing or unresolved.
+function MP.UI.UTILS.safe_localize(key, fallback)
+	if type(localize) ~= "function" then
+		return fallback
+	end
+	local ok, result = pcall(localize, key)
+	if ok and type(result) == "string" and result ~= "" and result ~= key and result ~= "ERROR" then
+		return result
+	end
+	return fallback
 end
 
 function MP.UI.create_spacer(size, row)
@@ -74,12 +89,7 @@ local function split_location(location_str)
 end
 
 local function get_dictionary_value(key)
-	return G
-		and G.localization
-		and G.localization.misc
-		and G.localization.misc.dictionary
-		and G.localization.misc.dictionary[key]
-		or nil
+	return G.localization.misc.dictionary[key]
 end
 
 local function get_localized_blind_name(blind_key, fallback)
@@ -274,25 +284,9 @@ function MP.UI.UTILS.create_location_blind_icon_object(location_display, size)
 		end
 	end
 
-	local atlas = atlas_key and BALATRO.get_animation_atlas and BALATRO.get_animation_atlas(atlas_key) or nil
-	if not atlas and atlas_key == "player_blind_col" and BALATRO.get_animation_atlas then
-		atlas = BALATRO.get_animation_atlas("mp_player_blind_col")
-	end
-	if not atlas and atlas_key == "mp_player_blind_col" and BALATRO.get_animation_atlas then
-		atlas = BALATRO.get_animation_atlas("player_blind_col")
-	end
-	if not (atlas and pos and BALATRO.create_animated_sprite) then
-		return nil
-	end
-
-	local blind_sprite = BALATRO.create_animated_sprite(0, 0, icon_size, icon_size, atlas, pos)
-	if blind_sprite and blind_sprite.define_draw_steps then
-		blind_sprite:define_draw_steps({
-			{ shader = "dissolve", shadow_height = 0.05 * icon_size },
-			{ shader = "dissolve" },
-		})
-	end
-	return blind_sprite
+	return MP.UI.BlindChip and MP.UI.BlindChip.create_animated
+		and MP.UI.BlindChip.create_animated(atlas_key, pos, icon_size, { shadow_height = 0.05 * icon_size })
+		or nil
 end
 
 function MP.UI.UTILS.replace_config_object(uie, next_object, options)
@@ -501,20 +495,36 @@ end
 
 MP.UI.BlindChip = {}
 
-function MP.UI.BlindChip.custom(atlas, x, y)
-	local blind_chip = BALATRO.create_animated_sprite(
-		0,
-		0,
-		1.4,
-		1.4,
-		BALATRO.get_animation_atlas(atlas),
-		{ x = x, y = y }
-	)
-	blind_chip:define_draw_steps({
-		{ shader = "dissolve", shadow_height = 0.05 },
-		{ shader = "dissolve" },
-	})
+-- Creates a blind AnimatedSprite with dissolve shader steps and mp/vanilla atlas fallbacks.
+function MP.UI.BlindChip.create_animated(atlas_key, pos, size, opts)
+	opts = opts or {}
+	local sprite_size = size or 1.4
+	local get_atlas = BALATRO.get_animation_atlas
+	local atlas = get_atlas and atlas_key and get_atlas(atlas_key) or nil
+	if not atlas and atlas_key == "player_blind_col" and get_atlas then
+		atlas = get_atlas("mp_player_blind_col")
+	elseif not atlas and atlas_key == "mp_player_blind_col" and get_atlas then
+		atlas = get_atlas("player_blind_col")
+	end
+	if not atlas and opts.fallback_atlas and get_atlas then
+		atlas = get_atlas(opts.fallback_atlas)
+	end
+	local sprite_ctor = BALATRO.create_animated_sprite or (type(AnimatedSprite) == "function" and AnimatedSprite)
+	if not (atlas and pos and sprite_ctor) then
+		return nil
+	end
+	local blind_chip = sprite_ctor(0, 0, sprite_size, sprite_size, atlas, pos)
+	if blind_chip and blind_chip.define_draw_steps then
+		blind_chip:define_draw_steps({
+			{ shader = "dissolve", shadow_height = opts.shadow_height or 0.05 },
+			{ shader = "dissolve" },
+		})
+	end
 	return blind_chip
+end
+
+function MP.UI.BlindChip.custom(atlas, x, y)
+	return MP.UI.BlindChip.create_animated(atlas, { x = x, y = y }, 1.4)
 end
 
 function MP.UI.BlindChip.small()
@@ -531,4 +541,97 @@ end
 
 function MP.UI.BlindChip.pvp()
 	return MP.UI.BlindChip.custom("mp_player_blind_col", 0, 22)
+end
+
+function MP.UI.UTILS.get_page_count(item_count, page_size)
+	return math.max(1, math.ceil((tonumber(item_count) or 0) / page_size)), page_size
+end
+
+function MP.UI.UTILS.get_runtime_page(runtime, field)
+	return math.max(1, math.floor(tonumber(runtime and runtime[field or "players_page"]) or 1))
+end
+
+function MP.UI.UTILS.set_runtime_page(runtime, page, field)
+	if runtime then
+		runtime[field or "players_page"] = math.max(1, math.floor(tonumber(page) or 1))
+	end
+end
+
+function MP.UI.UTILS.clamp_runtime_page(runtime, page_count, field)
+	local page = math.min(MP.UI.UTILS.get_runtime_page(runtime, field), page_count)
+	MP.UI.UTILS.set_runtime_page(runtime, page, field)
+	return page
+end
+
+function MP.UI.UTILS.wrap_page(page, page_count)
+	if page_count <= 1 then
+		return 1
+	end
+	return ((page - 1) % page_count) + 1
+end
+
+-- Builds a standardized "< page / page_count >" pagination row.
+function MP.UI.UTILS.create_pager(spec)
+	spec = spec or {}
+	local page = tonumber(spec.page) or 1
+	local page_count = tonumber(spec.page_count) or 1
+	if page_count <= 1 and not spec.show_single_page then
+		return nil
+	end
+
+	local gap = spec.gap or 0.08
+	local label_text = spec.text or (tostring(page) .. "/" .. tostring(page_count))
+	local make_button = spec.button_builder
+	if not make_button then
+		if spec.use_row_layout and MP.UI.ROW_LAYOUT and MP.UI.ROW_LAYOUT.create_button_from_spec then
+			make_button = function(btn)
+				return MP.UI.ROW_LAYOUT.create_button_from_spec(btn)
+			end
+		else
+			make_button = function(btn)
+				return create_column({ align = "cm", padding = btn.col_padding or 0 }, {
+					UIBox_button(btn),
+				})
+			end
+		end
+	end
+
+	local function nav_btn(label, button, colour)
+		return make_button({
+			label = { label },
+			button = button,
+			minw = spec.button_minw or 0.52,
+			minh = spec.button_minh or 0.34,
+			scale = spec.button_scale or 0.38,
+			colour = colour,
+			hover = true,
+			shadow = spec.button_shadow == nil and true or spec.button_shadow,
+		})
+	end
+
+	return {
+		n = G.UIT.R,
+		config = { align = "cm", padding = spec.padding or 0.02, minw = spec.row_minw, colour = spec.row_colour or G.C.CLEAR },
+		nodes = {
+			nav_btn("<", spec.prev_button, spec.prev_colour or G.C.RED),
+			{ n = G.UIT.B, config = { w = gap, h = 0.01 } },
+			create_column({
+				align = "cm",
+				minw = spec.label_minw or 1.0,
+				minh = spec.label_minh,
+				padding = spec.label_padding or 0.02,
+				r = spec.tray_r,
+				colour = spec.tray_colour or G.C.CLEAR,
+				line_emboss = spec.tray_emboss,
+			}, {
+				MP.UI.UTILS.create_text_node(label_text, {
+					scale = spec.text_scale or 0.35,
+					colour = spec.text_colour or (G and G.C and G.C.UI and G.C.UI.TEXT_LIGHT) or (G and G.C and G.C.WHITE),
+					shadow = true,
+				}),
+			}),
+			{ n = G.UIT.B, config = { w = gap, h = 0.01 } },
+			nav_btn(">", spec.next_button, spec.next_colour or G.C.GREEN),
+		},
+	}
 end

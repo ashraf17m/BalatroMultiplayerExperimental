@@ -20,7 +20,7 @@ MP.EC.register_sandbox_joker({
 				card,
 				"jokers",
 				nil,
-				percent,
+				nil,
 				nil,
 				{ message = "-$" .. tostring(card.ability.extra.money), colour = G.C.MONEY }
 			)

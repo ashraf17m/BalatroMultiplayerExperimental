@@ -19,8 +19,11 @@ local END_GAME_VIEW_METHODS = {
 	"reset_end_game_view_runtime",
 	"get_viewable_players",
 	"get_end_game_self_player",
+	"get_end_game_self_player_id",
 	"get_end_game_standings_participants",
 	"capture_end_game_view_players",
+	"prepare_spectator_end_game_view",
+	"load_replay_end_game_state",
 	"get_view_target_state",
 	"get_target_jokers_label",
 	"get_target_deck_label",
@@ -34,7 +37,6 @@ local END_GAME_VIEW_METHODS = {
 	"clear_end_game_target_preview",
 	"prefetch_end_game_view_players",
 	"request_end_game_view_target",
-	"refresh_end_game_view_target_summary",
 }
 
 local end_game_view_runtime = (MP.END_GAME_VIEW and MP.END_GAME_VIEW.get_end_game_view_runtime and MP.END_GAME_VIEW)
@@ -88,14 +90,6 @@ local function get_end_game_view_runtime()
 	return MP.UI.get_end_game_view_runtime and MP.UI.get_end_game_view_runtime() or nil
 end
 
-local function with_phantom_sync_suppressed(callback)
-	local content_runtime = MP.CONTENT and MP.CONTENT.RUNTIME or nil
-	if content_runtime and content_runtime.with_phantom_sync_suppressed then
-		return content_runtime.with_phantom_sync_suppressed(callback)
-	end
-	return callback()
-end
-
 local function build_target_options(players)
 	local options = {}
 	for _, player in ipairs(players or {}) do
@@ -117,10 +111,18 @@ end
 local function get_self_view_player()
 	local self_player = MP.UI.get_end_game_self_player and MP.UI.get_end_game_self_player() or nil
 	if self_player then return self_player end
-	self_player = MP.get_self_lobby_player and MP.get_self_lobby_player() or nil
-	if self_player then return self_player end
 
-	local player_id = (G and G.MP_ID or nil)
+	local lobby_self = MP.get_self_lobby_player and MP.get_self_lobby_player() or nil
+	if
+		(MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role))
+		or (MP.is_spectator_player and MP.is_spectator_player(lobby_self))
+	then
+		return nil
+	end
+	if lobby_self then return lobby_self end
+
+	local player_id = MP.UI.get_end_game_self_player_id and MP.UI.get_end_game_self_player_id()
+		or (G and G.MP_ID or nil)
 	if not player_id then return nil end
 	return {
 		id = player_id,
@@ -142,7 +144,7 @@ function view_model.prepare_screen_state()
 	end
 
 	if end_game_view.jokers_area then
-		with_phantom_sync_suppressed(function()
+		MP.UTILS.with_phantom_sync_suppressed(function()
 			end_game_view.jokers_area:remove()
 		end)
 		end_game_view.jokers_area = nil
@@ -161,7 +163,7 @@ function view_model.prepare_screen_state()
 	if end_game_view.players == nil and MP.UI.capture_end_game_view_players then
 		MP.UI.capture_end_game_view_players()
 	end
-	if MP.UI.prefetch_end_game_view_players then
+	if not (MP.REPLAY and MP.REPLAY.is_playing) and MP.UI.prefetch_end_game_view_players then
 		MP.UI.prefetch_end_game_view_players()
 	end
 
@@ -260,7 +262,7 @@ function view_model.get_nemesis_deck_card_descriptors()
 		not end_game_view
 		or not end_game_view.nemesis_deck_string
 		or end_game_view.nemesis_deck_string == ""
-		or not (MP.LOBBY and MP.LOBBY.code)
+		or not ((MP.LOBBY and MP.LOBBY.code) or (MP.REPLAY and MP.REPLAY.is_playing))
 	then
 		return {}
 	end
@@ -1158,15 +1160,169 @@ local function get_end_game_screen_style(has_won)
 	}
 end
 
+local function build_end_game_profile_actions(screen_state, screen_style, view_target_index, viewable_players)
+	local profile_action_nodes = {
+		create_end_game_action_spacer(screen_style.win_like),
+	}
+	if screen_state.self_player then
+		profile_action_nodes[#profile_action_nodes + 1] = create_end_game_named_action_button(
+			"view_self_end_game_profile",
+			screen_state.self_player.username or "You",
+			"view_self_end_game_profile_button"
+		)
+	end
+	if #viewable_players > 0 then
+		profile_action_nodes[#profile_action_nodes + 1] = create_end_game_target_cycle(
+			screen_state,
+			view_target_index,
+			viewable_players
+		)
+	end
+	profile_action_nodes[#profile_action_nodes + 1] = create_end_game_action_button(
+		"view_nemesis_deck",
+		"b_view_nemesis_deck",
+		"view_nemesis_deck_button",
+		screen_style.win_like and { nav = "wide" } or nil
+	)
+	profile_action_nodes[#profile_action_nodes + 1] = create_end_game_action_spacer(screen_style.win_like)
+	return profile_action_nodes
+end
+
+local function should_show_spectate_button(is_replay, screen_style)
+	local is_spectator_role = not not (MP.SPECTATOR and MP.SPECTATOR.is_spectator_role)
+	local has_spectatable_targets = MP.SPECTATOR
+		and MP.SPECTATOR.get_spectatable_players
+		and #MP.SPECTATOR.get_spectatable_players() > 0
+		or false
+
+	return not is_replay
+		and not screen_style.win_like
+		and not is_spectator_role
+		and (MP.GAME and MP.GAME.end_game_result ~= "ended")
+		and has_spectatable_targets
+		and MP.is_mp_or_ghost
+		and MP.is_mp_or_ghost()
+end
+
+local function build_end_game_right_actions(summary_display, is_replay, is_coop_win, screen_style)
+	local right_action_nodes = {
+		create_end_game_summary_stat_row("seed", summary_display, G.C.WHITE, {
+			label_key = "k_seed",
+			label_width = 1.9,
+			value_width = 1.9,
+			value_scale = 0.45,
+			value_maxw = 1.8,
+		}),
+		UIBox_button({
+			id = "copy_seed_button",
+			button = "mp_copy_end_game_seed",
+			label = { localize("b_copy") },
+			colour = G.C.BLUE,
+			scale = 0.3,
+			minw = 2.3,
+			minh = 0.4,
+		}),
+		{
+			n = G.UIT.R,
+			config = { align = "cm", minh = 0.4, minw = 0.1 },
+			nodes = {},
+		},
+	}
+
+	if is_replay then
+		right_action_nodes[#right_action_nodes + 1] = UIBox_button({
+			id = "mp_replay_leave_button",
+			button = "mp_replay_leave",
+			label = { "Leave replay" },
+			colour = G.C.RED,
+			minw = 2.5,
+			maxw = 2.5,
+			minh = 1,
+			focus_args = { nav = "wide", snap_to = true },
+		})
+		return right_action_nodes
+	end
+
+	if should_show_spectate_button(is_replay, screen_style) then
+		right_action_nodes[#right_action_nodes + 1] = UIBox_button({
+			id = "mp_spectate_match_button",
+			button = "mp_spectate_match",
+			label = { localize("b_spectate_match") },
+			colour = G.C.BLUE,
+			minw = 2.5,
+			maxw = 2.5,
+			minh = 0.8,
+			focus_args = { nav = "wide" },
+		})
+	end
+	if is_coop_win then
+		right_action_nodes[#right_action_nodes + 1] = UIBox_button({
+			id = "mp_endless_mode_button",
+			button = "mp_end_game_endless_mode",
+			label = { localize("b_endless") },
+			colour = G.C.BLUE,
+			minw = 2.5,
+			maxw = 2.5,
+			minh = 1,
+			focus_args = { nav = "wide", snap_to = true },
+		})
+	end
+	right_action_nodes[#right_action_nodes + 1] = UIBox_button({
+		id = "from_game_won",
+		button = "mp_end_game_return_to_lobby",
+		label = { localize("b_return_lobby") },
+		minw = 2.5,
+		maxw = 2.5,
+		minh = 1,
+		focus_args = { nav = "wide", snap_to = not is_coop_win },
+	})
+	right_action_nodes[#right_action_nodes + 1] = UIBox_button({
+		button = "mp_end_game_leave_lobby",
+		label = { localize("b_leave_lobby") },
+		minw = 2.5,
+		maxw = 2.5,
+		minh = 1,
+		focus_args = { nav = "wide" },
+	})
+	return right_action_nodes
+end
+
+local function wrap_end_game_jimbo_column(tree, is_win_like)
+	tree.nodes[1] = {
+		n = G.UIT.R,
+		config = { align = "cm", padding = 0.1 },
+		nodes = {
+			{
+				n = G.UIT.C,
+				config = { align = "cm", padding = 2 },
+				nodes = {
+					{
+						n = G.UIT.O,
+						config = {
+							padding = 0,
+							id = "jimbo_spot",
+							object = Moveable(0, 0, G.CARD_W * 1.1, G.CARD_H * 1.1),
+						},
+					},
+				},
+			},
+			{ n = G.UIT.C, config = { align = "cm", padding = 0.1 }, nodes = { tree.nodes[1] } },
+		},
+	}
+
+	if is_win_like then
+		tree.config.id = "you_win_UI"
+	end
+	return tree
+end
+
 function MP.UI.create_UIBox_mp_game_end(has_won)
 	local screen_state = MP.UI.END_GAME_VIEW_MODEL.prepare_screen_state()
 	local end_game_view = screen_state.runtime
-	local viewable_players = screen_state.players
-	local view_target_index = screen_state.target_index
 	local summary_display = end_game_view and end_game_view.summary_display or {}
 	local screen_style = get_end_game_screen_style(has_won)
 	local is_coop_win = not not (screen_style.win_like and MP.is_coop_run and MP.is_coop_run())
-	local is_replay = not not (MP.REPLAY and MP.REPLAY.is_playing)
+	local is_replay = MP.is_offline_replay and MP.is_offline_replay() or false
 
 	if is_coop_win and MP.GAME then
 		MP.GAME.is_coop_ante8_win = true
@@ -1175,6 +1331,14 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 	if BALATRO.set_paused and not is_coop_win then
 		BALATRO.set_paused(false)
 	end
+
+	local profile_action_nodes = build_end_game_profile_actions(
+		screen_state,
+		screen_style,
+		screen_state.target_index,
+		screen_state.players
+	)
+	local right_action_nodes = build_end_game_right_actions(summary_display, is_replay, is_coop_win, screen_style)
 
 	local eased_bg_colour = copy_table(screen_style.background_colour)
 	eased_bg_colour[4] = 0
@@ -1244,22 +1408,7 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 							{
 								n = G.UIT.R,
 								config = { align = "cm", padding = 0.08 },
-								nodes = {
-									create_end_game_action_spacer(screen_style.win_like),
-									create_end_game_named_action_button(
-										"view_self_end_game_profile",
-										screen_state.self_player and screen_state.self_player.username or "You",
-										"view_self_end_game_profile_button"
-									),
-									create_end_game_target_cycle(screen_state, view_target_index, viewable_players),
-									create_end_game_action_button(
-										"view_nemesis_deck",
-										"b_view_nemesis_deck",
-										"view_nemesis_deck_button",
-										screen_style.win_like and { nav = "wide" } or nil
-									),
-									create_end_game_action_spacer(screen_style.win_like),
-								},
+								nodes = profile_action_nodes,
 							},
 							{
 								n = G.UIT.R,
@@ -1290,76 +1439,7 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 									{
 										n = G.UIT.C,
 										config = { align = "tr", padding = 0.08 },
-										nodes = {
-											create_end_game_summary_stat_row("seed", summary_display, G.C.WHITE, {
-												label_key = "k_seed",
-												label_width = 1.9,
-												value_width = 1.9,
-												value_scale = 0.45,
-												value_maxw = 1.8,
-											}),
-											UIBox_button({
-												id = "copy_seed_button",
-												button = "mp_copy_end_game_seed",
-												label = { localize("b_copy") },
-												colour = G.C.BLUE,
-												scale = 0.3,
-												minw = 2.3,
-												minh = 0.4,
-											}),
-											{
-												n = G.UIT.R,
-												config = { align = "cm", minh = 0.4, minw = 0.1 },
-												nodes = {},
-											},
-											is_replay and UIBox_button({
-												id = "mp_replay_leave_button",
-												button = "mp_replay_leave",
-												label = { "Leave replay" },
-												colour = G.C.RED,
-												minw = 2.5,
-												maxw = 2.5,
-												minh = 1,
-												focus_args = { nav = "wide", snap_to = true },
-											}) or nil,
-											(not is_replay and not screen_style.win_like and MP.is_mp_or_ghost and MP.is_mp_or_ghost()) and UIBox_button({
-												id = "mp_spectate_match_button",
-												button = "mp_spectate_match",
-												label = { localize("b_spectate_match") },
-												colour = G.C.BLUE,
-												minw = 2.5,
-												maxw = 2.5,
-												minh = 0.8,
-												focus_args = { nav = "wide" },
-											}) or nil,
-											(not is_replay and is_coop_win) and UIBox_button({
-												id = "mp_endless_mode_button",
-												button = "mp_end_game_endless_mode",
-												label = { localize("b_endless") },
-												colour = G.C.BLUE,
-												minw = 2.5,
-												maxw = 2.5,
-												minh = 1,
-												focus_args = { nav = "wide", snap_to = true },
-											}) or nil,
-											not is_replay and UIBox_button({
-												id = "from_game_won",
-												button = "mp_end_game_return_to_lobby",
-												label = { localize("b_return_lobby") },
-												minw = 2.5,
-												maxw = 2.5,
-												minh = 1,
-												focus_args = { nav = "wide", snap_to = not is_coop_win },
-											}) or nil,
-											not is_replay and UIBox_button({
-												button = "mp_end_game_leave_lobby",
-												label = { localize("b_leave_lobby") },
-												minw = 2.5,
-												maxw = 2.5,
-												minh = 1,
-												focus_args = { nav = "wide" },
-											}) or nil,
-										},
+										nodes = right_action_nodes,
 									},
 								},
 							},
@@ -1370,31 +1450,7 @@ function MP.UI.create_UIBox_mp_game_end(has_won)
 		},
 	})
 
-	t.nodes[1] = {
-		n = G.UIT.R,
-		config = { align = "cm", padding = 0.1 },
-		nodes = {
-			{
-				n = G.UIT.C,
-				config = { align = "cm", padding = 2 },
-				nodes = {
-					{
-						n = G.UIT.O,
-						config = {
-							padding = 0,
-							id = "jimbo_spot",
-							object = Moveable(0, 0, G.CARD_W * 1.1, G.CARD_H * 1.1),
-						},
-					},
-				},
-			},
-			{ n = G.UIT.C, config = { align = "cm", padding = 0.1 }, nodes = { t.nodes[1] } },
-		},
-	}
-
-	if screen_style.win_like then t.config.id = "you_win_UI" end
-
-	return t
+	return wrap_end_game_jimbo_column(t, screen_style.win_like)
 end
 
 local function handle_spectate_match(e)

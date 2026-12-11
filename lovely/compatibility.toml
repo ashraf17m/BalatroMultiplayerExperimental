@@ -9,9 +9,9 @@ priority = 2147483600
 [[patches]]
 [patches.regex]
 target = "functions/state_events.lua"
-pattern = '''SMODS\.last_hand_oneshot = SMODS\.calculate_round_score\(\) (?<op>>=?) G\.GAME\.blind\.chips'''
+pattern = '''SMODS\.last_hand_oneshot = (?<lhs>SMODS\.(?:calculate_round_score\(\)|last_hand_score)) (?<op>>=?) G\.GAME\.blind\.chips'''
 position = "at"
-payload = '''SMODS.last_hand_oneshot = to_big(SMODS.calculate_round_score()) $op to_big(G.GAME.blind.chips)'''
+payload = '''SMODS.last_hand_oneshot = to_big($lhs) $op to_big(G.GAME.blind.chips)'''
 times = 1
 
 # Make Next Ante Preview display Nemesis Blind's size as "????"
@@ -35,7 +35,7 @@ pattern = '''if G.GAME.USING_CODE then
 			end'''
 position = 'before'
 payload = '''
-if MP.LOBBY.code then
+if (MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code then
     return
 end
 '''

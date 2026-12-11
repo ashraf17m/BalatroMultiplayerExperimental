@@ -10,7 +10,18 @@ local function create_lives_hud_text()
 	})
 end
 
+local function is_singleplayer_replay()
+	if MP.is_singleplayer_replay and MP.is_singleplayer_replay() then
+		return true
+	end
+	local replay = MP.REPLAY
+	return not not (replay and replay.is_playing and replay.data and replay.data.metadata and replay.data.metadata.kind == "singleplayer")
+end
+
 local function should_show_lives_hud(options)
+	if is_singleplayer_replay() then
+		return false
+	end
 	if options and options.force then
 		return true
 	end
@@ -24,9 +35,6 @@ local function should_show_lives_hud(options)
 		return false
 	end
 	if lobby_config and lobby_config.disable_live_and_timer_hud then
-		return false
-	end
-	if MP.GAME and MP.GAME.disable_live_and_timer_hud then
 		return false
 	end
 	return true
@@ -93,7 +101,7 @@ function MP.UI.ease_lives(mod)
 		func = function()
 			if not G.hand_text_area then return end
 
-			if MP.LOBBY.config.disable_live_and_timer_hud then
+			if not should_show_lives_hud() then
 				return true
 			end
 

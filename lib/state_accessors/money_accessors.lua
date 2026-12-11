@@ -1,12 +1,6 @@
 local function normalize_money_value(value)
 	local numeric_value = tonumber(value) or tonumber(tostring(value))
-	if numeric_value == nil
-		or numeric_value ~= numeric_value
-		or numeric_value == math.huge
-		or numeric_value == -math.huge then
-		return nil
-	end
-	return numeric_value
+	return MP.UTILS.is_finite_number(numeric_value) and numeric_value or nil
 end
 
 local function get_visible_game_money()
@@ -53,6 +47,14 @@ local function refresh_local_money_state()
 end
 
 function MP.check_money_frame_change()
+	if not (MP.LOBBY and MP.LOBBY.code)
+		or not (G and G.STAGES and G.STAGE == G.STAGES.RUN)
+		or (MP.SPECTATOR and MP.SPECTATOR.is_spectating)
+		or (MP.REPLAY and MP.REPLAY.is_playing) then
+		last_frame_money = nil
+		return
+	end
+
 	local live = get_visible_game_money()
 	if live == nil then
 		last_frame_money = nil

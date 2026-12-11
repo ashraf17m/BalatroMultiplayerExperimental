@@ -1,13 +1,17 @@
-local function rework_glass(layers, extra)
+local function rework_glass(layers, extra, xmult)
 	MP.ReworkCenter("m_glass", {
 		layers = layers,
-		config = { Xmult = 1.5, extra = extra },
+		config = { Xmult = xmult or 1.5, extra = extra },
 	})
 end
 
-rework_glass("standard", 4)
-rework_glass("sandbox", 3)
-rework_glass("classic", 4)
+rework_glass("standard", 4, 1.5)
+rework_glass("sandbox", 3, 1.5)
+rework_glass("classic", 4, 1.5)
+rework_glass("glass_vanilla", 4, 2)
+rework_glass("glass_standard", 4, 1.5)
+rework_glass("glass_legacy", 4, 1.5)
+rework_glass("glass_experimental", 4, 2)
 
 local function register_display_glass(key, extra)
 	SMODS.Enhancement({

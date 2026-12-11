@@ -101,10 +101,6 @@ function RECONNECT_DOMAIN.is_resume_transition_active()
 	return not not get_resume_runtime_state_field("resume_transition_active")
 end
 
-function RECONNECT_DOMAIN.set_resume_transition_active(is_active)
-	return set_resume_runtime_state_field("resume_transition_active", not not is_active)
-end
-
 function RECONNECT_DOMAIN.get_pending_snapshot_capture()
 	return get_resume_runtime_state_field("pending_snapshot_capture")
 end

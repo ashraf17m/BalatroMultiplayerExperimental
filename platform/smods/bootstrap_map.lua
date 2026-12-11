@@ -21,19 +21,16 @@ local NETWORK_DISPATCH_FILES = {
 	"multiplayer/runtime/action_dispatch.lua",
 }
 
-local NETWORK_SENDER_FILES = {}
-
 local OBJECT_DIRECTORIES = {
 	"objects",
 }
 
 local CORE_RUNTIME_FILES = {
 	"multiplayer/replay_contract/events.lua",
-	"multiplayer/replay_contract/state.lua",
 	"multiplayer/replay_contract/hud.lua",
 	"multiplayer/replay_contract/_init.lua",
+	"multiplayer/replay_contract/readiness.lua",
 	"platform/hooks/local_feature_hooks.lua",
-	"platform/hooks/spectator_record_hooks.lua",
 	"multiplayer/runtime/game_update_cycle.lua",
 	"multiplayer/runtime/coop_boss_blind_runtime.lua",
 	"multiplayer/runtime/deck_registry.lua",
@@ -47,13 +44,16 @@ local CORE_RUNTIME_FILES = {
 	"multiplayer/domain/reconnect.lua",
 	"multiplayer/reconnect_persistence.lua",
 	"multiplayer/runtime/resume_runtime.lua",
+	"multiplayer/runtime/replay_seek_pack.lua",
 	"multiplayer/replay_store.lua",
 	"multiplayer/runtime/state_fingerprint.lua",
 	"multiplayer/runtime/canonical_state.lua",
 	"multiplayer/runtime/replay_journal.lua",
 	"multiplayer/runtime/action_recorder.lua",
+	"multiplayer/runtime/replay_executor.lua",
 	"multiplayer/runtime/action_playback.lua",
 	"multiplayer/replay_controller.lua",
+	"multiplayer/runtime/replay_baker.lua",
 	"multiplayer/coop_save_persistence.lua",
 }
 
@@ -93,6 +93,7 @@ local UI_BOUNDARY_FILES = {
 	"multiplayer/ui/lobby_options.lua",
 	"multiplayer/ui/end_game_overlay.lua",
 	"multiplayer/ui/spectator_viewport_view.lua",
+	"multiplayer/ui/replay_bake_overlay.lua",
 	"multiplayer/ui/replay_viewport_view.lua",
 	"multiplayer/ui/replay_menu.lua",
 	"multiplayer/ui/coop_blind_curve_preview.lua",
@@ -102,6 +103,7 @@ local UI_BOUNDARY_FILES = {
 	"multiplayer/ui/match_lobby_info.lua",
 	"multiplayer/ui/blind_hud_controller.lua",
 	"multiplayer/ui/timer_hud_view.lua",
+	"multiplayer/ui/hud_projection.lua",
 	"multiplayer/ui/shared_score_hud_view.lua",
 	"multiplayer/ui/game_ui_effects.lua",
 	"multiplayer/ui/blind_choice.lua",
@@ -114,7 +116,6 @@ local CONTENT_ADAPTER_FILES = {
 
 bootstrap_map.NETWORK_RUNTIME_FILES = NETWORK_RUNTIME_FILES
 bootstrap_map.NETWORK_DISPATCH_FILES = NETWORK_DISPATCH_FILES
-bootstrap_map.NETWORK_SENDER_FILES = NETWORK_SENDER_FILES
 bootstrap_map.OBJECT_DIRECTORIES = OBJECT_DIRECTORIES
 bootstrap_map.CORE_RUNTIME_FILES = CORE_RUNTIME_FILES
 bootstrap_map.RULESET_LAYER_DIRECTORIES = RULESET_LAYER_DIRECTORIES

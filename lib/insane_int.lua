@@ -10,6 +10,11 @@ local is_finite_number = (MP.UTILS and MP.UTILS.is_finite_number) or function(va
 	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
 end
 
+-- Overflow contract (shared with MP.UTILS.normalize_score_text and the server's
+-- InsaneInt parser): overflowed scores are reported as the largest double.
+local MAX_DOUBLE_COEFFICIENT = 1.7976931348623157
+local MAX_DOUBLE_EXPONENT = 308
+
 local function get_coefficient(value)
 	return value and (value.coefficient or value.coeffiocient) or 0
 end
@@ -18,6 +23,16 @@ local function normalize_parts(coefficient, exponent, e_count)
 	coefficient = tonumber(coefficient) or 0
 	exponent = tonumber(exponent) or 0
 	e_count = tonumber(e_count) or 0
+
+	-- Overflow contract: non-finite parts mean the value overflowed a double.
+	-- Stand in with the largest double (fail open) instead of propagating
+	-- NaN/inf into comparisons and displays. Negative overflow is zero.
+	if coefficient == -math.huge or exponent == -math.huge then
+		return 0, 0, 0
+	end
+	if coefficient ~= coefficient or coefficient == math.huge or exponent ~= exponent or exponent == math.huge then
+		return MAX_DOUBLE_COEFFICIENT, MAX_DOUBLE_EXPONENT, 0
+	end
 
 	if coefficient == 0 then
 		return 0, 0, 0
@@ -81,8 +96,37 @@ MP.INSANE_INT.empty = function()
 	return create_insane_int(0, 0, 0)
 end
 
+MP.INSANE_INT.is_empty = function(value)
+	if not value then
+		return true
+	end
+	local coeff = tonumber(get_coefficient(value)) or 0
+	local e_count = tonumber(value.e_count) or 0
+	if coeff == 0 and e_count == 0 then
+		return true
+	end
+	local normalized = normalize_insane_int(value)
+	return normalized.coefficient == 0 and normalized.exponent == 0 and normalized.e_count == 0
+end
+
 MP.INSANE_INT.create = function(coefficient, exponent, e_count)
 	return create_insane_int(coefficient, exponent, e_count)
+end
+
+MP.INSANE_INT.from_number = function(value)
+	if type(value) == "table" and (value.coefficient ~= nil or value.coeffiocient ~= nil or value.exponent ~= nil) then
+		return normalize_insane_int(value)
+	end
+	if type(value) == "number" then
+		return create_insane_int(value, 0, 0)
+	end
+	return MP.INSANE_INT.from_string(tostring(value or "0"))
+end
+
+MP.INSANE_INT.equal = function(insane_int_display1, insane_int_display2)
+	local a = normalize_insane_int(insane_int_display1)
+	local b = normalize_insane_int(insane_int_display2)
+	return a.e_count == b.e_count and a.exponent == b.exponent and a.coefficient == b.coefficient
 end
 
 MP.INSANE_INT.normalize = normalize_insane_int
@@ -108,6 +152,19 @@ end
 
 MP.INSANE_INT.from_string = function(str)
 	str = tostring(str or "0"):gsub(",", "")
+
+	-- Overflow tokens a vanilla client may produce (tostring of inf/nan, or
+	-- the "naneinf" display text). Map them per the overflow contract instead
+	-- of splitting them into NaN/inf parts.
+	local lowered = string.lower(str)
+	if lowered == "-inf" or lowered == "-infinity" then
+		return MP.INSANE_INT.empty()
+	end
+	if lowered == "inf" or lowered == "+inf" or lowered == "infinity" or lowered == "+infinity"
+		or lowered == "nan" or lowered == "+nan" or lowered == "-nan" or lowered == "naneinf" then
+		return MP.INSANE_INT.create(MAX_DOUBLE_COEFFICIENT, MAX_DOUBLE_EXPONENT, 0)
+	end
+
 	local e_count = 0
 	while #str > 0 and string.lower(string.sub(str, 1, 1)) == "e" do
 		e_count = e_count + 1
@@ -146,7 +203,7 @@ MP.INSANE_INT.to_safe_number = function(insane_int_display)
 	local e_count = tonumber(insane_int_display.e_count) or 0
 	local exponent = tonumber(insane_int_display.exponent) or 0
 	local coefficient = tonumber(insane_int_display.coefficient) or 0
-	if e_count ~= 0 or exponent < 0 or exponent > 300 then
+	if e_count ~= 0 or exponent < 0 or exponent > 308 then
 		return nil
 	end
 
@@ -286,8 +343,29 @@ MP.INSANE_INT.reaches_e_switch_point = function(insane_int_display)
 	return (tonumber(insane_int_display.exponent) or 0) > get_e_switch_exponent()
 end
 
+-- True when the value is the overflow sentinel (the largest double). Display
+-- layers render it as vanilla's "naneinf"; the wire value stays the sentinel.
+MP.INSANE_INT.is_overflow = function(insane_int_display)
+	if not insane_int_display then
+		return false
+	end
+	insane_int_display = normalize_insane_int(insane_int_display)
+	return (tonumber(insane_int_display.e_count) or 0) == 0
+		and tonumber(insane_int_display.exponent) == MAX_DOUBLE_EXPONENT
+		and tonumber(insane_int_display.coefficient) == MAX_DOUBLE_COEFFICIENT
+end
+
 MP.INSANE_INT.to_string = function(insane_int_display)
 	insane_int_display = normalize_insane_int(insane_int_display)
+
+	-- Overflow displays as vanilla's "naneinf". Never route the sentinel
+	-- through number_format: the running game's formatter only special-cases
+	-- true inf, and its %.4g mantissa rounding pushes the largest finite
+	-- double past the double range, producing garbage text.
+	if MP.INSANE_INT.is_overflow(insane_int_display) then
+		return "naneinf"
+	end
+
 	local e_count = tonumber(insane_int_display.e_count) or 0
 	local exponent = tonumber(insane_int_display.exponent) or 0
 	local coefficient = tonumber(insane_int_display.coefficient) or 0

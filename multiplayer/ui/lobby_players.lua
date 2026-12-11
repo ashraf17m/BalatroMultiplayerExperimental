@@ -750,7 +750,7 @@ function ROW_LAYOUT.create_button_from_spec(spec)
 		scale = spec.scale,
 		colour = spec.colour,
 		text_colour = spec.text_colour,
-		shadow = spec.shadow == nil and false or spec.shadow,
+		shadow = spec.shadow,
 		tooltip = spec.tooltip,
 		chosen = spec.chosen,
 		col = spec.col == nil and true or spec.col,
@@ -900,7 +900,6 @@ end
 -- ============================================================================
 
 MP.UI.LOBBY_PLAYERS = lobby_players_ui
-local TEAMS_DOMAIN = MP.DOMAIN and MP.DOMAIN.TEAMS or {}
 
 function lobby_players_ui.create_team_picker_definition(player_id)
 	local picker_model = ROW_VIEW_MODEL.build_lobby_team_picker_model and ROW_VIEW_MODEL.build_lobby_team_picker_model(player_id) or nil
@@ -1085,7 +1084,6 @@ function lobby_players_ui.create_team_picker_player_row(player_id)
 		team = 1,
 		row_colour = darken(G.C.JOKER_GREY, 0.1),
 	}
-	model.name_leading_space = false
 	local row_nodes = create_default_row_nodes(model)
 	local right_slot = nil
 	local right_slot_minh = nil
@@ -1213,36 +1211,6 @@ local function get_players_page_size()
 	return lobby_players_ui.PLAYER_COLUMN_LIMIT * 2
 end
 
-local function get_players_page_count(player_count)
-	local page_size = get_players_page_size()
-	return math.max(1, math.ceil((tonumber(player_count) or 0) / page_size)), page_size
-end
-
-local function get_players_page()
-	local overlay_runtime = lobby_players_ui.get_overlay_runtime()
-	return math.max(1, math.floor(tonumber(overlay_runtime and overlay_runtime.players_page) or 1))
-end
-
-local function set_players_page(page)
-	local overlay_runtime = lobby_players_ui.get_overlay_runtime()
-	if overlay_runtime then
-		overlay_runtime.players_page = math.max(1, math.floor(tonumber(page) or 1))
-	end
-end
-
-local function clamp_players_page(page_count)
-	local page = math.min(get_players_page(), page_count)
-	set_players_page(page)
-	return page
-end
-
-local function wrap_players_page(page, page_count)
-	if page_count <= 1 then
-		return 1
-	end
-	return ((page - 1) % page_count) + 1
-end
-
 local function slice_players_page(players, page, page_size)
 	local player_count = #players
 	local first_index = ((page - 1) * page_size) + 1
@@ -1276,49 +1244,14 @@ local function get_lobby_overlay_table_width(players, lobby_context)
 end
 
 local function create_players_pager(page, page_count)
-	if page_count <= 1 then
-		return nil
-	end
-
-	return {
-		n = G.UIT.R,
-		config = { align = "cm", padding = 0.02, colour = G.C.CLEAR },
-		nodes = {
-			MP.UI.ROW_LAYOUT.create_button_from_spec({
-				label = "<",
-				button = "mp_lobby_players_prev_page",
-				minw = 0.52,
-				minh = 0.34,
-				scale = 0.38,
-				colour = G.C.RED,
-			}),
-			{ n = G.UIT.B, config = { w = 0.08, h = 0.01 } },
-			{
-				n = G.UIT.C,
-				config = { align = "cm", minw = 1.0, padding = 0.02, colour = G.C.CLEAR },
-				nodes = {
-					{
-						n = G.UIT.T,
-						config = {
-							text = tostring(page) .. "/" .. tostring(page_count),
-							scale = 0.35,
-							colour = G.C.UI.TEXT_LIGHT,
-							shadow = true,
-						},
-					},
-				},
-			},
-			{ n = G.UIT.B, config = { w = 0.08, h = 0.01 } },
-			MP.UI.ROW_LAYOUT.create_button_from_spec({
-				label = ">",
-				button = "mp_lobby_players_next_page",
-				minw = 0.52,
-				minh = 0.34,
-				scale = 0.38,
-				colour = G.C.GREEN,
-			}),
-		},
-	}
+	return MP.UI.UTILS.create_pager({
+		page = page,
+		page_count = page_count,
+		prev_button = "mp_lobby_players_prev_page",
+		next_button = "mp_lobby_players_next_page",
+		use_row_layout = true,
+		button_shadow = false,
+	})
 end
 
 local function create_lobby_overlay_contents()
@@ -1327,8 +1260,8 @@ local function create_lobby_overlay_contents()
 		sort_by_team = true,
 	})
 	local player_count = #players
-	local page_count, page_size = get_players_page_count(player_count)
-	local page = clamp_players_page(page_count)
+	local page_count, page_size = MP.UI.UTILS.get_page_count(player_count, get_players_page_size())
+	local page = MP.UI.UTILS.clamp_runtime_page(lobby_players_ui.get_overlay_runtime(), page_count)
 	local page_players, page_first_index = slice_players_page(players, page, page_size)
 	local column_width = get_lobby_overlay_list_width(lobby_context)
 	local rows = lobby_players_ui.create_player_row_columns(page_players, lobby_context, column_width, page_first_index)
@@ -1481,8 +1414,12 @@ local function change_players_page(delta)
 		lobby_context = MP.get_lobby_state_context and MP.get_lobby_state_context() or nil,
 		sort_by_team = true,
 	})) or {}
-	local page_count = get_players_page_count(#players)
-	set_players_page(wrap_players_page(get_players_page() + delta, page_count))
+	local page_count = MP.UI.UTILS.get_page_count(#players, get_players_page_size())
+	local runtime = lobby_players_ui.get_overlay_runtime()
+	MP.UI.UTILS.set_runtime_page(
+		runtime,
+		MP.UI.UTILS.wrap_page(MP.UI.UTILS.get_runtime_page(runtime) + delta, page_count)
+	)
 	return lobby_players_ui.request_lobby_overlay_refresh("players")
 end
 
@@ -1496,7 +1433,7 @@ end
 
 function G.FUNCS.view_players_list(e)
 	lobby_players_ui.clear_pending_overlay_refresh()
-	set_players_page(1)
+	MP.UI.UTILS.set_runtime_page(lobby_players_ui.get_overlay_runtime(), 1)
 	lobby_players_ui.open_overlay("players")
 end
 

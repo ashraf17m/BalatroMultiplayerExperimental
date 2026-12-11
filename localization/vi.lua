@@ -92,16 +92,6 @@ return {
 					"{C:inactive}(Hiện tại là {C:mult}+#2#{C:inactive} Nhân)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Nam Châm",
-				text = {
-					"Sau {C:attention}#1#{} ván, bán",
-					"lá này để {C:attention}Sao Chép{}",
-					"{C:attention}Joker{} có giá bán",
-					"cao nhất của {X:purple,C:white}Đối_Thủ{}",
-					"{C:inactive}(Hiện tại là {C:attention}#2#{C:inactive}/#3# ván)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Pizza",
 				text = {
@@ -456,8 +446,6 @@ return {
 			k_showdown_description = "Sau 2 ante đầu tiên, mọi boss blind đều là Blind Đối Đầu. Thể thức này cho bạn thời gian chuẩn bị trước trận chiến",
 			k_survival = "Sinh Tồn",
 			k_survival_description = "Người chơi đánh bại blind xa nhất sẽ chiến thắng. Không có Blind Đối Đầu. Thể thức này kiểm tra khả năng xây bộ bài từ từ cho đến khi lấy được điểm cao nhất.",
-			k_weekly = "Giải Tuần",
-			k_weekly_description = "Một thể thức đặc biệt được thay đổi sau mỗi 1 hoặc 2 tuần. Có vẻ ta phải tự khám phá luật là gì rồi! Hiện tại là: ",
 			k_smallworld = "Small World",
 			k_smallworld_description = "Một thể thức siêu thử nghiệm, 3/4 số vật phẩm trong game\nsẽ bị cấm ngẫu nhiên vì lí do nào đó",
 			k_destabilized = "Phi Ổn Định",
@@ -476,9 +464,6 @@ return {
 			k_preview_credit = "*Công nhận cho @Fantom, @Divvy",
 			k_preview_integration_desc = "Cái này sẽ bật xem trước điểm trước khi chơi một tay bài",
 			k_requires_restart = "*Yêu cầu khởi động lại để có hiệu lực",
-			k_new_weekly_ruleset = "Một thể thức tuần mới đang khả dụng!",
-			k_currently_colon = "Hiện tại là: ",
-			k_sync_locally = "Đồng bộ cục bộ (Khỏi động lại game)",
 			k_bans = "Cấm",
 			k_reworks = "Thêm vào/Sửa lại",
 			k_ruleset_disabled_the_order_required = "Bắt Buộc dùng The Order",

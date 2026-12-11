@@ -1,7 +1,7 @@
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 
 local function has_blind_hud_context()
-	return MP.LOBBY and MP.LOBBY.code
+	return (MP.LOBBY and MP.LOBBY.code) or (MP.REPLAY and MP.REPLAY.is_playing)
 end
 
 local function clear_coop_blind_base(self)
@@ -170,8 +170,7 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 						elseif blind_on_deck == "Big" then
 							self.chips = math.floor(self.chips * 0.75)
 						end
-						local num_fmt = number_format or (type(number_format) == "function" and number_format)
-						self.chip_text = num_fmt and num_fmt(self.chips) or tostring(self.chips)
+						self.chip_text = number_format and number_format(self.chips) or tostring(self.chips)
 					end
 					if MP.is_all_boss_normal_rewards_enabled and MP.is_all_boss_normal_rewards_enabled() then
 						if blind_on_deck == "Small" then self.dollars = 3
@@ -193,7 +192,6 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 				and not (MP.SPECTATOR and MP.SPECTATOR.applying_snapshot) then
 				MP.UI.reset_blind_HUD()
 			end
-			ctx.results = { n = 0 }
 			return
 		end
 
@@ -243,7 +241,6 @@ MP.HOOKS.register_method_hook(Blind, "Blind", "set_blind", "mp.blind_hud.nemesis
 			showdown = true
 		end
 		G.ARGS.spin.real = (G.SETTINGS.reduced_motion and 0 or 1) * (boss and (showdown and 0.5 or 0.25) or 0)
-		ctx.results = { n = 0 }
 	end,
 })
 
@@ -263,10 +260,9 @@ function ease_background_colour_blind(state, blind_override)
 	blind_name = (blind_name == "" and "Small Blind" or blind_name)
 	if blind_name == "bl_mp_nemesis" then
 		blind_override = MP.UTILS.get_pvp_blind_key()
-		for key, value in pairs(G.P_BLINDS) do
-			if blind_override == key then
-				blind_override = value.name
-			end
+		local pvp_blind = G.P_BLINDS and G.P_BLINDS[blind_override]
+		if pvp_blind then
+			blind_override = pvp_blind.name
 		end
 	end
 
@@ -308,23 +304,52 @@ function add_round_eval_row(config)
 			end
 		end
 
+		if MP.CANONICAL_STATE and MP.CANONICAL_STATE.record_eval_row then
+			MP.CANONICAL_STATE.record_eval_row(config)
+		end
 		add_round_eval_row_ref(config)
 		return
 	end
 
+	if MP.CANONICAL_STATE and MP.CANONICAL_STATE.record_eval_row then
+		MP.CANONICAL_STATE.record_eval_row(config)
+	end
 	add_round_eval_row_ref(config)
 end
 
 MP.HOOKS.register_method_hook(Blind, "Blind", "disable", "mp.blind_hud.pvp_disable_guard", {
-	before = function(ctx)
-		local current_blind = (G and G.GAME and G.GAME.blind) or nil
-		if MP.is_pvp_boss() and not (current_blind and current_blind.name == "Verdant Leaf") then
+	before = function(ctx, self)
+		if MP.is_pvp_boss() then
 			ctx.skip_original = true
 			ctx.results = { n = 0 }
+			return
+		end
+		if MP.is_server_resolved_blind and MP.is_server_resolved_blind() then
+			ctx.mp_coop_blind_guard = {
+				chips = self and self.chips or nil,
+				chip_text = self and self.chip_text or nil,
+				hands_left = G and G.GAME and G.GAME.current_round and G.GAME.current_round.hands_left or nil,
+			}
 		end
 	end,
-	after = function(ctx)
-		ctx.results = { n = 0 }
+	after = function(ctx, self)
+		local guard = ctx.mp_coop_blind_guard
+		if not guard or not self then
+			return
+		end
+		-- Server-resolved co-op blinds own target chips and round hand counts.
+		if guard.chips ~= nil then
+			self.chips = guard.chips
+		end
+		if guard.chip_text ~= nil then
+			self.chip_text = guard.chip_text
+		end
+		if guard.hands_left ~= nil and G and G.GAME and G.GAME.current_round then
+			local cur_hands = tonumber(G.GAME.current_round.hands_left) or 0
+			if cur_hands > guard.hands_left then
+				G.GAME.current_round.hands_left = guard.hands_left
+			end
+		end
 	end,
 })
 

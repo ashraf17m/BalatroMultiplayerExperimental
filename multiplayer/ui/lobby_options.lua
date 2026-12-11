@@ -604,19 +604,15 @@ local function build_timer_base_display_options()
 	return options
 end
 
-local function safe_localize(key, fallback)
-	local ok, result = pcall(localize, key)
-	if ok and type(result) == "string" and result ~= "" and result ~= key and result ~= "ERROR" then
-		return result
-	end
-	return fallback
-end
-
 local function build_timer_ownership_display_options()
-	return {
-		safe_localize("k_opts_timer_ownership_anyone", "First Ready"),
-		safe_localize("k_opts_timer_ownership_host", "Host Only"),
-	}
+	local safe_loc = MP.UI.UTILS and MP.UI.UTILS.safe_localize
+	if safe_loc then
+		return {
+			safe_loc("k_opts_timer_ownership_anyone", "First Ready"),
+			safe_loc("k_opts_timer_ownership_host", "Host Only"),
+		}
+	end
+	return { "First Ready", "Host Only" }
 end
 
 view_model.PARTY_OPTION_TAB_SPECS = {
@@ -722,9 +718,10 @@ view_model.PARTY_OPTION_TAB_SPECS = {
 			label_key = "k_role",
 			option_values = { "player", "spectator" },
 			display_options = function()
+				local safe_loc = MP.UI.UTILS and MP.UI.UTILS.safe_localize
 				return {
-					safe_localize("k_role_player", "Player"),
-					safe_localize("k_role_spectator", "Spectator"),
+					safe_loc and safe_loc("k_role_player", "Player") or "Player",
+					safe_loc and safe_loc("k_role_spectator", "Spectator") or "Spectator",
 				}
 			end,
 			current_value = function()
@@ -751,7 +748,10 @@ view_model.PARTY_OPTION_TAB_SPECS = {
 }
 
 local function refresh_lobby_options_tab_in_place()
-	local active_tab = (view_model and view_model.active_lobby_options_tab) or "general"
+	local lobby_vm = view_model and view_model.LOBBY_VIEW_MODEL or nil
+	local active_tab = (lobby_vm and lobby_vm.active_lobby_options_tab)
+		or (view_model and view_model.active_lobby_options_tab)
+		or "general"
 	if active_tab ~= "general" then return end
 	local tab_contents = G.OVERLAY_MENU and G.OVERLAY_MENU:get_UIE_by_ID("tab_contents")
 	if tab_contents and MP.UI and MP.UI.UTILS and MP.UI.UTILS.replace_config_object and MP.UI.create_lobby_options_tab then
@@ -2168,10 +2168,8 @@ function MP.UI.refresh_lobby_options_tab(options)
 	end
 	local synced = false
 	if options and (options.all_boss_blinds ~= nil or options.modifier_layers ~= nil) and not (MP.LOBBY and MP.LOBBY.is_host) then
-		if refresh_lobby_options_tab_in_place then
-			refresh_lobby_options_tab_in_place()
-			synced = true
-		end
+		refresh_lobby_options_tab_in_place()
+		synced = true
 	end
 	if refresh_seed_options_in_place(options) then
 		synced = true

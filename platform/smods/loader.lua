@@ -78,6 +78,28 @@ local function has_prefix(name)
 	return name:match("^_") ~= nil
 end
 
+function MP.PLATFORM.SMODS.read_mod_file(file)
+	if type(file) ~= "string" or file == "" then
+		return nil
+	end
+	local mod_path = MP and MP.path
+	if type(mod_path) == "string" and mod_path ~= "" and NFS and type(NFS.read) == "function" then
+		local ok, contents = pcall(NFS.read, mod_path .. "/" .. file)
+		if ok and type(contents) == "string" and contents ~= "" then
+			return contents
+		end
+	end
+	if type(love) == "table" and love.filesystem and type(love.filesystem.read) == "function" then
+		if type(mod_path) == "string" and mod_path ~= "" then
+			local ok, contents = pcall(love.filesystem.read, mod_path .. "/" .. file)
+			if ok and type(contents) == "string" and contents ~= "" then
+				return contents
+			end
+		end
+	end
+	return nil
+end
+
 function MP.PLATFORM.SMODS.load_mod_file(file, options)
 	options = options or {}
 
@@ -204,10 +226,10 @@ local PLATFORM_BOOTSTRAP_MODULES = {
 	bootstrap_module("platform/smods/bootstrap_map.lua", "PLATFORM.SMODS.BOOTSTRAP_MAP"),
 	bootstrap_module("platform/balatro/threading.lua", "PLATFORM.BALATRO.create_thread"),
 	bootstrap_module("platform/balatro/runtime_ui.lua", "PLATFORM.BALATRO.add_event"),
-	bootstrap_module("platform/balatro/runtime_hud.lua", "PLATFORM.BALATRO.get_hud"),
+	bootstrap_module("platform/balatro/runtime_hud.lua", "PLATFORM.BALATRO.get_hud_blind"),
 	bootstrap_module("platform/balatro/runtime_save.lua", "PLATFORM.BALATRO.read_saved_table"),
 	bootstrap_module("platform/balatro/runtime_wrappers.lua", "PLATFORM.BALATRO.play_sound"),
-	bootstrap_module("platform/balatro/runtime_input.lua", "PLATFORM.BALATRO.register_wheelmoved_handler"),
+	bootstrap_module("platform/balatro/runtime_input.lua", "PLATFORM.BALATRO.with_overlay_menu_guard"),
 	bootstrap_module("platform/balatro/presentation.lua", "PLATFORM.BALATRO.create_player_blind_icon_object"),
 	bootstrap_module("platform/smods/capabilities.lua", "PLATFORM.SMODS.compare_versions"),
 	bootstrap_module("platform/hooks/registry.lua", "HOOKS.register_method_hook"),

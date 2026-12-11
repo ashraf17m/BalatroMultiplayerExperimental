@@ -9,11 +9,13 @@ MP.Gamemode(MP.UTILS.with_empty_content_lists({
 	banned_jokers = {
 		"j_aij_eulenspiegel",
 		"j_akyrs_you_tried",
+		"j_chicot",
 		"j_cry_redeo",
 		"j_mr_bones",
 		"j_cry_carved_pumpkin",
 		"j_cry_pumpkin",
 		"j_hpot_lockin",
+		"j_luchador",
 		"j_mp_conjoined_joker",
 		"j_mp_defensive_joker",
 		"j_mp_lets_go_gambling",

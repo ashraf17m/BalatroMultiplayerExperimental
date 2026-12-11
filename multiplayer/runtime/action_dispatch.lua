@@ -69,14 +69,14 @@ MP.NETWORKING_INTERNAL.route_action = action_dispatch.route_action
 -- ============================================================================
 -- Route Table Definitions (from action_route_runtime.lua)
 -- ============================================================================
-local SYSTEM_HELLO_ACK_SCHEMA_ID = MP.PROTOCOL.get_schema_id("system", "hello_ack") or "system.helloAck.v2"
-local LOBBY_SNAPSHOT_SCHEMA_ID = MP.PROTOCOL.get_schema_id("lobby", "snapshot") or "lobby.snapshot.v2"
-local MATCH_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("match", "state") or "match.state.v2"
-local TEAM_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("team", "state") or "team.state.v2"
-local SYNC_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("sync", "state") or "sync.state.v2"
-local ENDGAME_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("endgame", "state") or "endgame.state.v2"
-local FEATURE_EVENT_SCHEMA_ID = MP.PROTOCOL.get_schema_id("feature", "event") or "feature.event.v2"
-local COOP_SAVE_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("coopSave", "state") or "coopSave.state.v2"
+local SYSTEM_HELLO_ACK_SCHEMA_ID = MP.PROTOCOL.get_schema_id("system", "hello_ack")
+local LOBBY_SNAPSHOT_SCHEMA_ID = MP.PROTOCOL.get_schema_id("lobby", "snapshot")
+local MATCH_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("match", "state")
+local TEAM_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("team", "state")
+local SYNC_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("sync", "state")
+local ENDGAME_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("endgame", "state")
+local FEATURE_EVENT_SCHEMA_ID = MP.PROTOCOL.get_schema_id("feature", "event")
+local COOP_SAVE_STATE_SCHEMA_ID = MP.PROTOCOL.get_schema_id("coopSave", "state")
 local build_protocol_route_key = MP.PROTOCOL.build_route_key
 
 local function get_route_helpers()

@@ -1,15 +1,13 @@
 MP.REPLAY_CONTRACT = MP.REPLAY_CONTRACT or {}
 
--- Declarative policy only. Phase D will project this model into the live HUD;
--- loading this file does not replace any existing UI functions.
+-- Declarative policy for the active HUD projection; loading this file does not
+-- replace any existing UI functions.
 local phases = {}
 
 local function phase(id, engine_states, row, inputs, panel, notes)
 	phases[#phases + 1] = {
 		id = id, engine_states = engine_states, row = row, inputs = inputs,
 		panel = panel or "preserve", notes = notes,
-		score_node = "mp_round_score_value",
-		location_node = "mp_participant_location_value",
 	}
 end
 
@@ -28,10 +26,4 @@ phase("game_win", { "GAME_WIN" }, "hidden", { "match_outcome", "phase_transition
 phase("menu", { "MENU", "SPLASH" }, "hidden", { "phase_transitions" }, "remove", "No run HUD is projected outside a run.")
 
 MP.REPLAY_CONTRACT.HUD_PHASES = phases
-MP.REPLAY_CONTRACT.HUD_NODES = {
-	score = "mp_round_score_value",
-	location = "mp_participant_location_value",
-	legacy_shared_score = "chip_UI_count",
-	legacy_shared_location = "chip_UI_count",
-}
 return phases

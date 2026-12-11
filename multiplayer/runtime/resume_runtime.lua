@@ -216,10 +216,6 @@ function RESUME_SYNC_BUFFER.is_resume_transition_active()
 	return reconnect_domain.is_resume_transition_active()
 end
 
-function RESUME_SYNC_BUFFER.is_runtime_match_sync_buffer_active()
-	return get_active_runtime_match_sync_buffer() ~= nil
-end
-
 function RESUME_SYNC_BUFFER.buffer_runtime_player_info(lives, life_loss_reason, previous_lives, team)
 	return set_runtime_match_sync_field("player_info", {
 		lives = lives,
@@ -378,6 +374,20 @@ local function serialize_insane_int(value)
 	return "0"
 end
 
+local function serialize_optional_target_chips(value)
+	if value == nil then
+		return nil
+	end
+	if type(value) == "number" then
+		if value ~= value or value == math.huge or value == -math.huge then
+			return nil
+		end
+		return value
+	end
+	local text = tostring(value)
+	return text ~= "" and text or nil
+end
+
 local function serialize_enemy_state(enemy)
 	return {
 		username = enemy.username or "Guest",
@@ -484,6 +494,28 @@ local function build_resume_run_snapshot()
 	})
 end
 
+local function build_team_card_restore()
+	local playing_cards = (G and G.playing_cards or nil)
+	if not MP.is_shared_card_sync_enabled() or not playing_cards then
+		return nil
+	end
+
+	local card_ids = {}
+	local card_ids_by_playing_card = {}
+	for index, card in ipairs(playing_cards) do
+		card_ids[index] = card.mp_card_id
+		if card.playing_card ~= nil then
+			card_ids_by_playing_card[tostring(card.playing_card)] = card.mp_card_id
+		end
+	end
+
+	return {
+		card_ids = card_ids,
+		card_ids_by_playing_card = card_ids_by_playing_card,
+		next_card_id = tonumber(G and G.GAME and G.GAME.mp_card_next_id) or #card_ids,
+	}
+end
+
 local function build_resume_match_state()
 	local mp_game = MP.GAME or {}
 	local enemies = {}
@@ -491,24 +523,7 @@ local function build_resume_match_state()
 		enemies[player_id] = serialize_enemy_state(enemy)
 	end
 
-	local team_card_restore = nil
-	local playing_cards = (G and G.playing_cards or nil)
-	if MP.is_shared_card_sync_enabled() and playing_cards then
-		local card_ids = {}
-		local card_ids_by_playing_card = {}
-		for index, card in ipairs(playing_cards) do
-			card_ids[index] = card.mp_card_id
-			if card.playing_card ~= nil then
-				card_ids_by_playing_card[tostring(card.playing_card)] = card.mp_card_id
-			end
-		end
-
-		team_card_restore = {
-			card_ids = card_ids,
-			card_ids_by_playing_card = card_ids_by_playing_card,
-			next_card_id = tonumber(G and G.GAME and G.GAME.mp_card_next_id) or #card_ids,
-		}
-	end
+	local team_card_restore = build_team_card_restore()
 
 	return {
 		ready_blind = not not mp_game.ready_blind,
@@ -548,6 +563,17 @@ local function build_resume_match_state()
 		timer_locked_for_ante = not not mp_game.timer_locked_for_ante,
 		timer_skip_count_for_ante = tonumber(mp_game.timer_skip_count_for_ante) or 0,
 		timer_runtime_generation = tonumber(mp_game.timer_runtime_generation) or 0,
+		nemesis_timer_started = not not mp_game.nemesis_timer_started,
+		timer_consumed = not not mp_game.timer_consumed,
+		duel_blind_role = type(mp_game.duel_blind_role) == "string" and mp_game.duel_blind_role ~= "" and mp_game.duel_blind_role or nil,
+		coop_blind_target_chips = serialize_optional_target_chips(mp_game.coop_blind_target_chips),
+		coop_blind_server_target_chips = serialize_optional_target_chips(mp_game.coop_blind_server_target_chips),
+		end_coop_blind = not not mp_game.end_coop_blind,
+		end_coop_lost = not not mp_game.end_coop_lost,
+		coop_deck_out_waiting = not not mp_game.coop_deck_out_waiting,
+		coop_deck_out_resolved = not not mp_game.coop_deck_out_resolved,
+		pvp_reached = not not mp_game.pvp_reached,
+		pvp_reached_first = not not mp_game.pvp_reached_first,
 		wait_for_enemys_furthest_blind = not not mp_game.wait_for_enemys_furthest_blind,
 		disable_live_and_timer_hud = not not mp_game.disable_live_and_timer_hud,
 		pincher_index = tonumber(mp_game.pincher_index) or -3,
@@ -580,7 +606,7 @@ local function get_snapshot_capture_context()
 		return nil
 	end
 
-	reconnect_token = reconnect_token or (MP.LOBBY and MP.LOBBY.reconnect_token) or ("token_" .. lobby_code)
+	reconnect_token = reconnect_token or ("token_" .. lobby_code)
 
 	return {
 		reconnect_domain = reconnect_domain,
@@ -639,7 +665,6 @@ end
 
 local function build_current_resume_meta_snapshot(snapshot_context)
 	local player_id = (G and G.MP_ID or nil)
-		or (MP.LOBBY and MP.LOBBY.client and MP.LOBBY.client.id)
 		or (MP.LOBBY and MP.LOBBY.players and MP.LOBBY.players[1] and MP.LOBBY.players[1].id)
 		or "player_1"
 	local username = (MP.LOBBY and MP.LOBBY.client and MP.LOBBY.client.username)
@@ -874,35 +899,17 @@ function RESUME_SNAPSHOT.clear_saved_resume()
 end
 
 function RESUME_SNAPSHOT.begin_manual_resume()
-	if not RESUME_SNAPSHOT.has_saved_resume() then
+	local saved_resume, load_err = load_saved_resume_snapshot("load_saved_resume")
+	if not saved_resume then
 		trace_runtime_event("resume.manual_begin_blocked", {
 			reason = "no_saved_match",
+			error = load_err,
 		})
-		return nil, "No saved match was found."
+		return nil, load_err
 	end
 
-	local run_snapshot, run_err = load_saved_resume_snapshot("load_saved_resume_run_snapshot")
-	if not run_snapshot then
-		trace_runtime_event("resume.manual_begin_failed", {
-			reason = "run_snapshot_load_failed",
-			error = run_err,
-			clear_saved_files = true,
-		})
-		RESUME_SNAPSHOT.clear_saved_resume()
-		return nil, run_err
-	end
-
-	local meta_snapshot, meta_err = load_saved_resume_snapshot("load_saved_resume_meta_snapshot")
-	if not meta_snapshot then
-		trace_runtime_event("resume.manual_begin_failed", {
-			reason = "meta_snapshot_load_failed",
-			error = meta_err,
-			clear_saved_files = true,
-		})
-		RESUME_SNAPSHOT.clear_saved_resume()
-		return nil, meta_err
-	end
-
+	local run_snapshot = saved_resume.run_snapshot
+	local meta_snapshot = saved_resume.meta_snapshot
 	local is_valid_meta_snapshot, validation_err = validate_saved_resume_meta_snapshot(meta_snapshot)
 	if not is_valid_meta_snapshot then
 		trace_runtime_event("resume.manual_begin_failed", {
@@ -957,17 +964,13 @@ function RESUME_SNAPSHOT.refresh_saved_resume_metadata(token, code, player_id)
 		return false
 	end
 
-	if not RESUME_SNAPSHOT.has_saved_resume() then
+	local latest, _, _, slots = reconnect_persistence.load_saved_resume()
+	if not latest then
 		return false
 	end
 
-	local meta_snapshot = load_saved_resume_snapshot("load_saved_resume_meta_snapshot")
-	if not meta_snapshot then
-		return false
-	end
-
-	meta_snapshot = reconnect_domain.refresh_resume_meta_snapshot(meta_snapshot, token, code, player_id)
-	return reconnect_persistence.save_resume_meta_snapshot(meta_snapshot)
+	local meta_snapshot = reconnect_domain.refresh_resume_meta_snapshot(latest.meta_snapshot, token, code, player_id)
+	return reconnect_persistence.save_resume_meta_snapshot(meta_snapshot, latest, slots)
 end
 
 function RESUME_SNAPSHOT.apply_saved_mp_state(saved_state)
@@ -1023,7 +1026,9 @@ local function refresh_resumed_team_shared_score()
 			match_domain.set_shared_score_text(MP.GAME.team_score_text or MP.GAME.shared_score_text or "0")
 		end
 		if (G and G.HUD) and MP.UI and MP.UI.hide_enemy_location then
-			local chip_UI = BALATRO.get_hud_element_by_id and BALATRO.get_hud_element_by_id("chip_UI_count")
+			local chip_UI = BALATRO.get_hud_element_by_id
+				and (BALATRO.get_hud_element_by_id("mp_round_score_value")
+					or BALATRO.get_hud_element_by_id("chip_UI_count"))
 			if not (chip_UI and chip_UI.config and chip_UI.config.func == "mp_shared_chip_UI_set") then
 				MP.UI.hide_enemy_location()
 			end
@@ -1166,8 +1171,7 @@ end
 -- Canonical replay snapshots reuse the proven reconnect serializers instead of
 -- maintaining a second, partial Card/GAME save format.
 resume_runtime.build_saved_run_snapshot = build_resume_run_snapshot
-resume_runtime.build_saved_match_state = build_resume_match_state
-resume_runtime.is_stable_checkpoint = is_safe_resume_checkpoint
+resume_runtime.build_team_card_restore = build_team_card_restore
 
 function resume_runtime.on_game_start_run(args)
 	if args and args.mp_canonical_replay then

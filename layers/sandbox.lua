@@ -1,8 +1,6 @@
 MP.SANDBOX = {}
 local apply_sandbox_bans
 
-local copy_shallow = MP.UTILS.copy_shallow
-
 local EXTRA_CREDIT_SANDBOX_JOKERS = {
 	"j_mp_alloy_sandbox",
 	"j_mp_ambrosia_sandbox",
@@ -58,15 +56,6 @@ end
 
 function MP.SANDBOX.include_joker(self)
 	return self and MP.SANDBOX.is_joker_allowed(self.key)
-end
-
-function MP.SANDBOX.register_joker(definition)
-	local joker_definition = copy_shallow(definition)
-	joker_definition.no_collection = MP.sandbox_no_collection
-	joker_definition.unlocked = true
-	joker_definition.discovered = true
-	joker_definition.mp_include = joker_definition.mp_include or MP.SANDBOX.include_joker
-	return SMODS.Joker(joker_definition)
 end
 
 function MP.SANDBOX.destroy_joker(card, drag_is)

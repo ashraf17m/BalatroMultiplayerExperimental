@@ -99,10 +99,6 @@ function UPDATE_CYCLE.register_after(key, callback, order)
 	return register_step(UPDATE_CYCLE.after_steps, key, callback, order)
 end
 
-function UPDATE_CYCLE.unregister_before(key)
-	return unregister_step(UPDATE_CYCLE.before_steps, key)
-end
-
 function UPDATE_CYCLE.unregister_after(key)
 	return unregister_step(UPDATE_CYCLE.after_steps, key)
 end

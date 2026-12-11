@@ -42,23 +42,23 @@ local function get_current_player_score_text()
 end
 
 local function build_save_metadata()
-	local game = (G and G.GAME) or G.GAME or {}
-	local blind = (G and G.GAME and G.GAME.blind) or game.blind or {}
+	local game = (G and G.GAME) or {}
+	local blind = game.blind or {}
 	local round_resets = game.round_resets or {}
 
 	return {
 		ante = tonumber(round_resets.ante or game.ante) or 1,
-		blind = tostring(blind.name or MP.GAME.location or "Unknown"),
+		blind = tostring(blind.name or (MP.GAME and MP.GAME.location) or "Unknown"),
 		maxScore = serialize_score(MP.GAME and MP.GAME.highest_score or game.round_scores and game.round_scores.hand),
 		score = get_current_player_score_text(),
-		handsLeft = tonumber((G and G.GAME and G.GAME.current_round and G.GAME.current_round.hands_left or nil)) or 0,
+		handsLeft = tonumber(game.current_round and game.current_round.hands_left or nil) or 0,
 	}
 end
 
-local function show_save_notice(message)
+local function show_notice(message)
 	if MP.CONNECTION_FEEDBACK and MP.CONNECTION_FEEDBACK.show_notice then
 		MP.CONNECTION_FEEDBACK.show_notice(message, { overlay = false })
-	else
+	elseif MP.UI and MP.UI.UTILS and MP.UI.UTILS.overlay_message then
 		MP.UI.UTILS.overlay_message(message)
 	end
 end
@@ -67,7 +67,7 @@ local function refresh_coop_save_list()
 	if COOP_SAVE_PERSISTENCE.list_saves then
 		MP.COOP_SAVE.saves = COOP_SAVE_PERSISTENCE.list_saves()
 	else
-		MP.COOP_SAVE.saves = {}
+		MP.COOP_SAVE.saves = MP.COOP_SAVE.saves or {}
 	end
 
 	if MP.COOP_SAVE.refresh_gamemode_panel then
@@ -133,7 +133,7 @@ function coop_save_action_runtime.save_coop_run()
 
 	local queued = Client.queue_send(MP.COOP_SAVE_WIRE.build_save_payload(snapshot, build_save_metadata()))
 	if queued then
-		show_save_notice(string.format(
+		show_notice(string.format(
 			"Co-op save: %d/%d\nWaiting for all players.",
 			MP.COOP_SAVE.vote_status.voters,
 			MP.COOP_SAVE.vote_status.required
@@ -167,7 +167,7 @@ function coop_save_action_runtime.delete_coop_save(save_id)
 	local deleted = COOP_SAVE_PERSISTENCE.delete_save and COOP_SAVE_PERSISTENCE.delete_save(save_id)
 	refresh_coop_save_list()
 	if deleted then
-		show_save_notice("Co-op save removed.")
+		show_notice("Co-op save removed.")
 	else
 		MP.UI.UTILS.overlay_message("Saved co-op run was not found.")
 	end
@@ -182,14 +182,6 @@ MP.ACTIONS.delete_coop_save = coop_save_action_runtime.delete_coop_save
 -- ==========================================================================
 -- Section 2: Coop Save Message Handlers & UI Notifications
 -- ==========================================================================
-
-local function show_notice(message)
-	if MP.CONNECTION_FEEDBACK and MP.CONNECTION_FEEDBACK.show_notice then
-		MP.CONNECTION_FEEDBACK.show_notice(message, { overlay = false })
-	elseif MP.UI and MP.UI.UTILS and MP.UI.UTILS.overlay_message then
-		MP.UI.UTILS.overlay_message(message)
-	end
-end
 
 
 local function set_text_node_text(node, text)
@@ -218,7 +210,7 @@ local function set_text_node_text(node, text)
 end
 
 local function refresh_visible_save_button()
-	local overlay = (G and G.OVERLAY_MENU) or G.OVERLAY_MENU
+	local overlay = G and G.OVERLAY_MENU or nil
 	local button = overlay and overlay.get_UIE_by_ID and overlay:get_UIE_by_ID("mp_coop_save_button") or nil
 	if not button then
 		return false
@@ -236,7 +228,7 @@ function MP.COOP_SAVE.update_button_node(button)
 end
 
 local function refresh_coop_gamemode_panel()
-	local overlay = (G and G.OVERLAY_MENU) or G.OVERLAY_MENU
+	local overlay = G and G.OVERLAY_MENU or nil
 	if not (overlay and MP.UI and MP.UI.UTILS and MP.UI.UTILS.replace_config_object) then
 		return false
 	end
@@ -263,15 +255,6 @@ end
 
 MP.COOP_SAVE.refresh_gamemode_panel = refresh_coop_gamemode_panel
 
-local function refresh_local_save_list()
-	if COOP_SAVE_PERSISTENCE.list_saves then
-		MP.COOP_SAVE.saves = COOP_SAVE_PERSISTENCE.list_saves()
-	else
-		MP.COOP_SAVE.saves = MP.COOP_SAVE.saves or {}
-	end
-	refresh_coop_gamemode_panel()
-end
-
 function MP.COOP_SAVE.clear_active_resumed_save()
 	MP.COOP_SAVE.active_save_id = nil
 	MP.COOP_SAVE.has_voted = false
@@ -289,7 +272,7 @@ function MP.COOP_SAVE.consume_active_resumed_save()
 	MP.COOP_SAVE.clear_active_resumed_save()
 	if COOP_SAVE_PERSISTENCE.delete_save then
 		local deleted = COOP_SAVE_PERSISTENCE.delete_save(save_id)
-		refresh_local_save_list()
+		refresh_coop_save_list()
 		return deleted
 	end
 
@@ -325,8 +308,7 @@ local function return_to_menu_after_saved_run()
 		match_domain.reset_state()
 	end
 
-	local root = G or G
-	if root and root.STAGE ~= root.STAGES.MAIN_MENU and BALATRO.go_to_menu then
+	if G and G.STAGE ~= G.STAGES.MAIN_MENU and BALATRO.go_to_menu then
 		BALATRO.go_to_menu()
 	end
 
@@ -351,12 +333,10 @@ function coop_save_message_runtime.handle_coop_save_vote(voters, required, commi
 	if committed then
 		if COOP_SAVE_PERSISTENCE.upsert_save and type(save) == "table" then
 			COOP_SAVE_PERSISTENCE.upsert_save(save)
-			refresh_local_save_list()
+			refresh_coop_save_list()
 		end
 		MP.COOP_SAVE.clear_active_resumed_save()
 		return_to_menu_after_saved_run()
-		MP.COOP_SAVE.button_label = "Save"
-		MP.COOP_SAVE.has_voted = false
 		show_notice(string.format("Co-op save: %s/%s\nRun saved.", tostring(voters or 0), tostring(required or 0)))
 	else
 		show_notice(string.format("Co-op save: %s/%s", tostring(voters or 0), tostring(required or 0)))

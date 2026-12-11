@@ -10,14 +10,8 @@ local CALC = MP.CALCULATOR_V2
 
 CALC.queued = CALC.queued or false
 CALC.cache_revision = CALC.cache_revision or 0
-CALC.last_signature = CALC.last_signature or nil
-CALC.last_guard_signature = CALC.last_guard_signature or nil
-CALC.last_result = CALC.last_result or nil
 CALC.status = CALC.status or "idle"
 CALC.show_result = CALC.show_result or false
-CALC.display_result = CALC.display_result or nil
-CALC.display_signature = CALC.display_signature or nil
-CALC.display_guard_signature = CALC.display_guard_signature or nil
 CALC.request_id = CALC.request_id or 0
 
 local function has_selected_cards()
@@ -32,7 +26,7 @@ end
 local function is_current_pvp_blind()
 	if MP and type(MP.is_pvp_boss) == "function" and MP.is_pvp_boss() then return true end
 
-	local blind = BALATRO and (G and G.GAME and G.GAME.blind) or nil
+	local blind = G and G.GAME and G.GAME.blind or nil
 	if not blind then return false end
 
 	local blind_key = blind.config and blind.config.blind and blind.config.blind.key or blind.name
@@ -95,8 +89,6 @@ end
 local function clear_active_request()
 	CALC.queued = false
 	CALC.active_request_id = nil
-	CALC.active_request_signature = nil
-	CALC.active_request_guard_signature = nil
 	CALC.calculation_text = nil
 end
 
@@ -116,11 +108,9 @@ local function show_unsupported_result()
 	refresh_display()
 end
 
-local function show_calculating_result(request_id, signature, guard_signature)
+local function show_calculating_result(request_id)
 	CALC.queued = true
 	CALC.active_request_id = request_id
-	CALC.active_request_signature = signature
-	CALC.active_request_guard_signature = guard_signature
 	CALC.set_calculation_wait_text()
 	CALC.status = "calculating"
 	clear_display_result()
@@ -187,7 +177,7 @@ function CALC.request()
 
 	CALC.request_id = (CALC.request_id or 0) + 1
 	local request_id = CALC.request_id
-	show_calculating_result(request_id, CALC.current_signature(), CALC.current_request_guard_signature())
+	show_calculating_result(request_id)
 
 	local request_is_pvp_blind = is_current_pvp_blind()
 	local calculation_signature = nil

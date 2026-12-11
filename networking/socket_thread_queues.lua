@@ -1,7 +1,12 @@
 return [[
+local mainThreadHadMoreWork = false
+local networkHadMoreWork = false
+
 local mainThreadMessageQueue = function()
 	local requestsPerCycle = 25
 	while true do
+		mainThreadHadMoreWork = false
+		local drainedAll = false
 		for _ = 1, requestsPerCycle do
 			local msg = uiToNetworkChannel:pop()
 			if msg then
@@ -15,10 +20,12 @@ local mainThreadMessageQueue = function()
 					sendToServer(msg .. "\n")
 				end
 			else
-				coroutine.yield()
+				drainedAll = true
+				break
 			end
 		end
 
+		mainThreadHadMoreWork = not drainedAll
 		coroutine.yield()
 	end
 end
@@ -27,14 +34,18 @@ local mainThreadCoroutine = coroutine.create(mainThreadMessageQueue)
 local networkPacketQueue = function()
 	local packetsPerCycle = 25
 	while true do
+		networkHadMoreWork = false
 		if testingStallServerReads then
 			coroutine.yield()
 		elseif Networking.Client and not isSocketClosed then
+			local drainedSocket = false
 			for _ = 1, packetsPerCycle do
-				local data, error, partial = Networking.Client:receive("*a")
+				local data, readErr, partial = Networking.Client:receive("*a")
+				local chunk = (type(data) == "string" and data ~= "" and data)
+					or (type(partial) == "string" and partial ~= "" and partial)
+					or nil
 
-				if (data or partial) and (data ~= "" or partial ~= "") then
-					local chunk = data or partial
+				if chunk then
 					networkBuffer = networkBuffer .. chunk
 
 					while true do
@@ -56,18 +67,25 @@ local networkPacketQueue = function()
 							networkToUiChannel:push(line)
 						end
 					end
-				elseif error == "closed" then
+				end
+
+				if readErr == "closed" then
 					beginReconnect()
+					drainedSocket = true
 					break
-				else
-					coroutine.yield()
+				elseif not chunk then
+					drainedSocket = true
+					break
 				end
 			end
 
+			if not drainedSocket and Networking.Client and not isSocketClosed then
+				networkHadMoreWork = true
+			end
+			coroutine.yield()
+		else
 			coroutine.yield()
 		end
-
-		coroutine.yield()
 	end
 end
 local networkCoroutine = coroutine.create(networkPacketQueue)

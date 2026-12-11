@@ -7,8 +7,6 @@ local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
 local state = coop_boss.state or {}
 coop_boss.state = state
 
-state.last_ante = state.last_ante
-state.last_boss_key = state.last_boss_key
 state.last_start_revision = state.last_start_revision or 0
 state.last_result_revision = state.last_result_revision or 0
 state.pending_results = state.pending_results or {}
@@ -18,8 +16,6 @@ state.remote_mirror_active = state.remote_mirror_active or false
 state.remote_mirror_generated = state.remote_mirror_generated or false
 state.applying_remote = state.applying_remote or false
 state.local_tag_boss_reroll = state.local_tag_boss_reroll or false
-state.reroll_hook_original = state.reroll_hook_original
-state.reroll_hook_wrapper = state.reroll_hook_wrapper
 
 local function reset_match_state()
 	state.last_ante = nil
@@ -140,6 +136,12 @@ local function rebuild_boss_choice_ui()
 		return false
 	end
 
+	local blind_choice_internal = MP.BLIND_CHOICE_INTERNAL
+	local previous_suppression = blind_choice_internal and blind_choice_internal.suppress_state_touch or nil
+	if blind_choice_internal then
+		blind_choice_internal.suppress_state_touch = true
+	end
+
 	local ok = pcall(function()
 		local old_box = G.blind_select_opts.boss
 		local parent = old_box.parent
@@ -147,50 +149,37 @@ local function rebuild_boss_choice_ui()
 			return
 		end
 
-		local blind_choice_internal = MP.BLIND_CHOICE_INTERNAL
-		local previous_suppression = blind_choice_internal and blind_choice_internal.suppress_state_touch or nil
-		if blind_choice_internal then
-			blind_choice_internal.suppress_state_touch = true
-		end
-
-		local ok_inner, err_inner = xpcall(function()
-			old_box:remove()
-			G.blind_select_opts.boss = UIBox({
-				T = { parent.T.x, 0, 0, 0 },
-				definition = {
-					n = G.UIT.ROOT,
-					config = { align = "cm", colour = G.C.CLEAR },
-					nodes = {
-						UIBox_dyn_container(
-							{ create_UIBox_blind_choice("Boss") },
-							false,
-							get_blind_main_colour("Boss"),
-							mix_colours(G.C.BLACK, get_blind_main_colour("Boss"), 0.8)
-						),
-					},
+		old_box:remove()
+		G.blind_select_opts.boss = UIBox({
+			T = { parent.T.x, 0, 0, 0 },
+			definition = {
+				n = G.UIT.ROOT,
+				config = { align = "cm", colour = G.C.CLEAR },
+				nodes = {
+					UIBox_dyn_container(
+						{ create_UIBox_blind_choice("Boss") },
+						false,
+						get_blind_main_colour("Boss"),
+						mix_colours(G.C.BLACK, get_blind_main_colour("Boss"), 0.8)
+					),
 				},
-				config = {
-					align = "bmi",
-					offset = { x = 0, y = G.ROOM.T.y + 9 },
-					major = parent,
-					xy_bond = "Weak",
-				},
-			})
-			parent.config.object = G.blind_select_opts.boss
-			parent.config.object:recalculate()
-			G.blind_select_opts.boss.parent = parent
-			G.blind_select_opts.boss.alignment.offset.y = 0
-		end, function(err)
-			return err
-		end)
-
-		if blind_choice_internal then
-			blind_choice_internal.suppress_state_touch = previous_suppression
-		end
-		if not ok_inner then
-			error(err_inner)
-		end
+			},
+			config = {
+				align = "bmi",
+				offset = { x = 0, y = G.ROOM.T.y + 9 },
+				major = parent,
+				xy_bond = "Weak",
+			},
+		})
+		parent.config.object = G.blind_select_opts.boss
+		parent.config.object:recalculate()
+		G.blind_select_opts.boss.parent = parent
+		G.blind_select_opts.boss.alignment.offset.y = 0
 	end)
+
+	if blind_choice_internal then
+		blind_choice_internal.suppress_state_touch = previous_suppression
+	end
 
 	if not ok then
 		trace("Failed to rebuild co-op boss blind UI.")
@@ -428,8 +417,6 @@ function start_remote_mirror_reroll(ante, revision)
 		func = function()
 			if BALATRO.play_sound then
 				BALATRO.play_sound("other1")
-			elseif play_sound then
-				play_sound("other1")
 			end
 			if G.blind_select_opts and G.blind_select_opts.boss then
 				G.blind_select_opts.boss:set_role({ xy_bond = "Weak" })
@@ -495,6 +482,15 @@ function coop_boss.ensure_reroll_hook()
 	end
 
 	if G.FUNCS.reroll_boss == state.reroll_hook_wrapper then
+		return true
+	end
+
+	if state.reroll_hook_wrapper then
+		-- Preserve third-party chains around our wrapper; reinstall only over
+		-- the exact original captured during initial installation.
+		if G.FUNCS.reroll_boss == state.reroll_hook_original then
+			G.FUNCS.reroll_boss = state.reroll_hook_wrapper
+		end
 		return true
 	end
 
@@ -685,6 +681,13 @@ function coop_boss.ensure_boss_tag_hook()
 end
 
 function coop_boss.update()
+	if not (G and G.STAGES and G.STAGE == G.STAGES.RUN) or not is_same_seed_coop_enabled() then
+		if state.last_ante ~= nil or state.last_boss_key ~= nil then
+			state.last_ante = nil
+			state.last_boss_key = nil
+		end
+		return
+	end
 	coop_boss.ensure_reroll_hook()
 	coop_boss.ensure_boss_tag_hook()
 	coop_boss.observe_current_boss()

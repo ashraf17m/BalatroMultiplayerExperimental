@@ -51,8 +51,6 @@ function MP.CUSTOM.new_draft()
 	}
 end
 
-MP.CUSTOM.draft = MP.CUSTOM.draft or nil
-
 local function list_has(list, key)
 	for _, value in ipairs(list or {}) do
 		if value == key then

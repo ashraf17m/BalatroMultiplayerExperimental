@@ -76,25 +76,6 @@ function BALATRO.unhighlight_hand()
 	return false
 end
 
-function BALATRO.update_hand_text(...)
-	if update_hand_text then
-		return update_hand_text(...)
-	end
-end
-
-function BALATRO.card_eval_status_text(...)
-	if card_eval_status_text then
-		return card_eval_status_text(...)
-	end
-end
-
-function BALATRO.eval_card(...)
-	if eval_card then
-		return eval_card(...)
-	end
-	return {}
-end
-
 function BALATRO.ease_dollars(...)
 	if ease_dollars then
 		return ease_dollars(...)
@@ -107,10 +88,6 @@ end
 
 function BALATRO.create_playing_card(config, card_area)
 	return create_playing_card(config, card_area, true, true, nil, false)
-end
-
-function BALATRO.create_card(...)
-	return create_card(...)
 end
 
 function BALATRO.create_card_object(...)

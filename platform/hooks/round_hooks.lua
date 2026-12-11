@@ -43,17 +43,18 @@ function MP.PLATFORM.HOOKS.install_round_hooks()
 	local ease_ante_ref = ease_ante
 	function ease_ante(mod)
 		local lobby_config = MP.LOBBY and MP.LOBBY.config or {}
-		if MP.LOBBY.code and not lobby_config.disable_live_and_timer_hud then
-			if MP.GAME.antes_keyed[MP.GAME.ante_key] then return end
+		if MP.in_match_context and MP.in_match_context() and not lobby_config.disable_live_and_timer_hud then
+			local is_advance = (tonumber(mod) or 0) > 0
+			if is_advance and MP.GAME.antes_keyed[MP.GAME.ante_key] then return end
 
 			local match_domain = get_match_domain()
-			if (MP.GAME.pizza_discards or 0) > 0 then
+			if is_advance and (MP.GAME.pizza_discards or 0) > 0 then
 				local pizza_discards = match_domain.consume_pizza_discards and match_domain.consume_pizza_discards() or MP.GAME.pizza_discards
 				G.GAME.round_resets.discards = G.GAME.round_resets.discards - pizza_discards
 				ease_discard(-pizza_discards)
 			end
 
-			if match_domain.mark_ante_key_processed then
+			if is_advance and match_domain.mark_ante_key_processed then
 				match_domain.mark_ante_key_processed()
 			end
 			MP.ACTIONS.set_ante(G.GAME.round_resets.ante + mod)
@@ -72,7 +73,7 @@ function MP.PLATFORM.HOOKS.install_round_hooks()
 
 	local ease_round_ref = ease_round
 	function ease_round(mod)
-		if MP.LOBBY.code then
+		if MP.in_match_context and MP.in_match_context() then
 			if not MP.LOBBY.config.disable_live_and_timer_hud and MP.LOBBY.config.timer then return end
 			if MP.LOBBY.config.disable_live_and_timer_hud or not has_round_ui() then
 				ease_round_without_ui(mod)
@@ -114,7 +115,7 @@ function MP.PLATFORM.HOOKS.install_round_hooks()
 		ensure_deterministic_orbital_choices(G.GAME.round_resets and G.GAME.round_resets.ante)
 		G.GAME.round_resets.pvp_blind_choices = {}
 		G.GAME.round_resets.duel_bye_blind_choices = {}
-		if MP.LOBBY.code then
+		if MP.in_match_context and MP.in_match_context() then
 			local teams_domain = get_teams_domain()
 			if teams_domain.resolve_lobby_blinds_for_ante then
 				local mp_small_choice, mp_big_choice, mp_boss_choice, mp_pvp_blind_choices =
@@ -146,8 +147,7 @@ function MP.PLATFORM.HOOKS.install_round_hooks()
 			end
 		end
 		if MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled() then
-			local get_boss = get_new_boss or (type(get_new_boss) == "function" and get_new_boss)
-			if get_boss and G.GAME and G.GAME.round_resets and G.GAME.round_resets.blind_choices then
+			if type(get_new_boss) == "function" and G.GAME and G.GAME.round_resets and G.GAME.round_resets.blind_choices then
 				local real_ante = G.GAME.round_resets.ante or 1
 				local is_showdown = (real_ante % (G.GAME.win_ante or 8) == 0) and real_ante >= 2
 				if is_showdown then
@@ -156,11 +156,11 @@ function MP.PLATFORM.HOOKS.install_round_hooks()
 
 				local small_choice = G.GAME.round_resets.blind_choices.Small
 				if not small_choice or small_choice == "bl_small" then
-					G.GAME.round_resets.blind_choices.Small = get_boss()
+					G.GAME.round_resets.blind_choices.Small = get_new_boss()
 				end
 				local big_choice = G.GAME.round_resets.blind_choices.Big
 				if not big_choice or big_choice == "bl_big" then
-					G.GAME.round_resets.blind_choices.Big = get_boss()
+					G.GAME.round_resets.blind_choices.Big = get_new_boss()
 				end
 
 				if is_showdown then

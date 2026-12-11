@@ -54,15 +54,12 @@ local function is_cooperative_blind_already_cleared_locally()
 		return false
 	end
 
-	local ok_score, score = pcall(teams_domain.get_cooperative_blind_score)
-	if not ok_score or not score then
+	local score = teams_domain.get_cooperative_blind_score()
+	if not score then
 		return false
 	end
 
-	local ok_target, target = pcall(teams_domain.get_cooperative_blind_target)
-	if not ok_target then
-		return false
-	end
+	local target = teams_domain.get_cooperative_blind_target()
 
 	target = to_insane_score(target)
 	if not target then
@@ -73,27 +70,7 @@ local function is_cooperative_blind_already_cleared_locally()
 	return ok_compare and not target_is_greater
 end
 
--- Offline replay has no server to decide the round, so the vanilla engine must
--- resolve win/loss itself rather than forcing game_over=false (which turns every
--- lost blind into a cash-out). A cooperative blind is cleared by the shared team
--- score; that score is local chips + a non-negative teammate sync, so a team
--- clear implies the local comparison passes and a team miss implies it fails.
-function MP.replay_end_round_game_over()
-	local coop = is_cooperative_server_blind()
-	local game_over
-	if coop and is_cooperative_blind_already_cleared_locally() then
-		game_over = false
-	else
-		game_over = to_big(G.GAME.chips) < to_big(G.GAME.blind.chips)
-	end
-	if MP.UTILS and MP.UTILS.trace_gameplay then
-		MP.UTILS.trace_gameplay("replay", "end_round_decision", {
-			game_over = game_over, chips = G.GAME.chips,
-			blind_chips = G.GAME.blind and G.GAME.blind.chips, coop = coop,
-		})
-	end
-	return game_over
-end
+local is_offline_replay = MP.is_offline_replay
 
 local function is_cooperative_round_ended()
 	if not MP.GAME then
@@ -105,11 +82,108 @@ local function is_cooperative_round_ended()
 	-- Offline replay has no server to raise end_coop_blind, so resolve cooperative
 	-- blinds from the reconstructed shared score (local chips + teammate ENEMY_INFO).
 	-- The local-clear check self-guards to cooperative contexts, so other modes are unaffected.
-	if (is_team_cooperative_blind() or (MP.REPLAY and MP.REPLAY.is_playing))
+	if (is_team_cooperative_blind() or is_offline_replay())
 		and is_cooperative_blind_already_cleared_locally() then
 		return true
 	end
 	return false
+end
+
+-- Presentation-only journal entries may interleave between round end and CASH_OUT.
+local REPLAY_COSMETIC_BYPRODUCTS = {
+	ENEMY_LOCATION = true,
+	SOLD_JOKER = true,
+	SPENT_LAST_SHOP = true,
+}
+
+local function replay_find_cash_out_ahead(immediate_only)
+	if not is_offline_replay() then
+		return false
+	end
+	local actions = MP.REPLAY.data and MP.REPLAY.data.actions
+	if type(actions) ~= "table" then
+		return false
+	end
+	local spec = MP.SPECTATOR
+	local exec = MP.REPLAY_EXECUTOR
+	local floor_step = math.max(
+		tonumber(spec and spec.current_step) or 0,
+		tonumber(exec and exec.executing_step) or 0
+	)
+	local start_index = math.max(1, tonumber(MP.REPLAY.next_action_index) or 1)
+	for index = start_index, #actions do
+		local action = actions[index]
+		local seq = tonumber(action and action.sequence) or index
+		if seq > floor_step then
+			local action_type = action and action.type
+			if action_type == "CASH_OUT" then
+				return action.settled ~= false
+			elseif action_type == "SELECT_BLIND" or action_type == "SKIP_BLIND" then
+				return false
+			elseif immediate_only and action_type and not REPLAY_COSMETIC_BYPRODUCTS[action_type] then
+				return false
+			end
+		end
+	end
+	return false
+end
+
+local function replay_round_has_cash_out_ahead()
+	return replay_find_cash_out_ahead(false)
+end
+
+local function replay_round_should_enter_new_round()
+	if not is_offline_replay() then
+		return false
+	end
+	if is_cooperative_server_blind() and is_cooperative_round_ended() then
+		return true
+	end
+	local exec = MP.REPLAY_EXECUTOR
+	local queue = exec and exec.queue
+	if type(queue) == "table" and #queue > 0 then
+		local draining_head = exec.executing_step ~= nil and queue[1] and queue[1].step == exec.executing_step
+		if #queue > (draining_head and 1 or 0) then
+			return false
+		end
+	end
+	return replay_find_cash_out_ahead(true)
+end
+
+-- Offline replay has no server to decide the round, so resolve win/loss locally:
+-- co-op checks shared score, PvP compares opponent's recorded score, and any
+-- recorded CASH_OUT ahead proves the live match survived this blind (extra life
+-- or death_on_round_loss == false) rather than ending in terminal game over.
+function MP.replay_end_round_game_over()
+	local coop = is_cooperative_server_blind()
+	local pvp = MP.is_pvp_boss and MP.is_pvp_boss() or false
+	local game_over
+	if coop and is_cooperative_blind_already_cleared_locally() then
+		game_over = false
+	elseif pvp and MP.UI and MP.UI.get_pvp_score_to_beat then
+		local pvp_int = MP.UI.get_pvp_score_to_beat()
+		if pvp_int and MP.INSANE_INT and MP.INSANE_INT.greater_than then
+			local local_score = to_insane_score(G.GAME.chips) or MP.INSANE_INT.empty()
+			game_over = MP.INSANE_INT.greater_than(pvp_int, local_score)
+		else
+			game_over = to_big(G.GAME.chips) < to_big(G.GAME.blind.chips)
+		end
+	else
+		game_over = to_big(G.GAME.chips) < to_big(G.GAME.blind.chips)
+	end
+	if game_over and replay_round_has_cash_out_ahead() then
+		if MP.GAME then
+			MP.GAME.round_failed = true
+		end
+		game_over = false
+	end
+	if MP.UTILS and MP.UTILS.trace_gameplay then
+		MP.UTILS.trace_gameplay("replay", "end_round_decision", {
+			game_over = game_over, chips = G.GAME.chips,
+			blind_chips = G.GAME.blind and G.GAME.blind.chips, coop = coop, pvp = pvp,
+		})
+	end
+	return game_over
 end
 
 local function enter_coop_new_round(options)
@@ -176,6 +250,7 @@ local function enter_pvp_new_round(options)
 	end
 	if MP.GAME then
 		MP.GAME.end_pvp = false
+		MP.GAME.pvp_deck_out_waiting = false
 	end
 end
 
@@ -189,22 +264,30 @@ local function is_first_blind_draw_to_hand()
 end
 
 local function should_prepare_first_blind_draw_to_hand()
-	return MP.LOBBY.code and is_first_blind_draw_to_hand()
+	return MP.in_match_context and MP.in_match_context() and is_first_blind_draw_to_hand()
 end
 
-local function update_pvp_blind_hud_after_intro()
-	local hud_blind = G.HUD_blind
-	local name = hud_blind and hud_blind.get_UIE_by_ID and hud_blind:get_UIE_by_ID("HUD_blind_name")
-	if name and name.config and name.config.object and name.config.object.pop_out then
-		name.config.object:pop_out(0)
+local function update_pvp_blind_hud_after_intro(target_hud)
+	local hud_blind = G and G.HUD_blind or nil
+	if not (hud_blind and (not target_hud or hud_blind == target_hud) and MP.is_pvp_boss and MP.is_pvp_boss()) then
+		return
 	end
-	MP.UI.update_blind_HUD()
+	if not (MP.UI and MP.UI.using_standings_blind_hud and MP.UI.using_standings_blind_hud()) then
+		local name = hud_blind.get_UIE_by_ID and hud_blind:get_UIE_by_ID("HUD_blind_name")
+		if name and name.config and name.config.object and name.config.object.pop_out then
+			name.config.object:pop_out(0)
+		end
+	end
+	if MP.UI and MP.UI.update_blind_HUD then
+		MP.UI.update_blind_HUD()
+	end
 	G.E_MANAGER:add_event(Event({
 		trigger = "after",
 		delay = 0.45,
 		blockable = false,
 		func = function()
-			if MP.UI.update_primary_opponent_blind_name then
+			if G and G.HUD_blind == hud_blind and MP.is_pvp_boss and MP.is_pvp_boss()
+				and MP.UI and MP.UI.update_primary_opponent_blind_name then
 				MP.UI.update_primary_opponent_blind_name(true)
 			end
 			return true
@@ -213,12 +296,13 @@ local function update_pvp_blind_hud_after_intro()
 end
 
 local function queue_pvp_blind_intro_hud_update()
+	local target_hud = G and G.HUD_blind or nil
 	G.E_MANAGER:add_event(Event({
 		trigger = "after",
 		delay = 1,
 		blockable = false,
 		func = function()
-			update_pvp_blind_hud_after_intro()
+			update_pvp_blind_hud_after_intro(target_hud)
 			return true
 		end,
 	}))
@@ -315,7 +399,7 @@ local function is_spectating_action_sim()
 end
 
 local function should_use_server_resolved_hand_played_flow()
-	return is_connected_multiplayer_run() and MP.is_server_resolved_blind()
+	return (is_connected_multiplayer_run() or is_offline_replay()) and MP.is_server_resolved_blind()
 end
 
 local function remove_run_buttons_and_shop(game)
@@ -331,6 +415,9 @@ end
 
 
 local function show_wait_for_enemy_hand_text()
+	if is_offline_replay() then
+		return
+	end
 	attention_text({
 		scale = 0.8,
 		text = is_cooperative_server_blind() and "Waiting for players..." or localize("k_wait_enemy"),
@@ -346,6 +433,9 @@ local function should_eval_waiting_hand()
 end
 
 local function should_draw_next_hand_after_play()
+	if is_offline_replay() and replay_round_should_enter_new_round() then
+		return false
+	end
 	if is_cooperative_server_blind() then
 		return not is_cooperative_round_ended() and G.STATE == G.STATES.HAND_PLAYED
 	end
@@ -395,6 +485,8 @@ local function wait_for_deck_out_resolution(is_coop)
 
 	if is_coop then
 		MP.GAME.coop_deck_out_waiting = true
+	else
+		MP.GAME.pvp_deck_out_waiting = true
 	end
 	MP.GAME.round_ended = false
 	MP.GAME.duplicate_end = false
@@ -438,6 +530,9 @@ end
 
 local function should_enter_new_round_from_resolved_hand()
 	if not (G.GAME.STOP_USE and G.GAME.STOP_USE > 0) then
+		if is_offline_replay() and MP.is_server_resolved_blind() and replay_round_should_enter_new_round() then
+			return true
+		end
 		if is_cooperative_server_blind() then
 			return is_cooperative_round_ended()
 		end
@@ -446,15 +541,33 @@ local function should_enter_new_round_from_resolved_hand()
 	return false
 end
 
+function MP.check_replay_server_round_end()
+	if not (is_offline_replay() and MP.is_server_resolved_blind and MP.is_server_resolved_blind()) then
+		return false
+	end
+	if not (G and G.STATES and (G.STATE == G.STATES.HAND_PLAYED or G.STATE == G.STATES.SELECTING_HAND)) then
+		return false
+	end
+	if not should_enter_new_round_from_resolved_hand() then
+		return false
+	end
+	local unhighlight = G.STATE == G.STATES.SELECTING_HAND
+	if is_cooperative_server_blind() then
+		enter_coop_new_round({ unhighlight_hand = unhighlight, state_complete = false })
+	else
+		enter_pvp_new_round({ unhighlight_hand = unhighlight, state_complete = false })
+	end
+	return true
+end
+
 local update_hand_played_ref = Game.update_hand_played
 ---@diagnostic disable-next-line: duplicate-set-field
 function Game:update_hand_played(dt)
+	if is_offline_replay() and MP.GAME then
+		MP.GAME.force_zero_round_score = false
+	end
 	if not should_use_server_resolved_hand_played_flow() then
 		update_hand_played_ref(self, dt)
-		-- Replay scores locally via the vanilla engine; just unmask the display.
-		if MP.REPLAY and MP.REPLAY.is_playing and MP.GAME then
-			MP.GAME.force_zero_round_score = false
-		end
 		return
 	end
 
@@ -523,7 +636,7 @@ local function wait_for_enemy_to_reach_blind()
 end
 
 local function should_handle_zero_hand_deck_out()
-	return MP.LOBBY.code
+	return MP.in_match_context and MP.in_match_context()
 		and G.GAME.current_round.hands_played == 0
 		and G.GAME.current_round.discards_used > 0
 		and MP.LOBBY.config.gamemode ~= "gamemode_mp_survival"
@@ -541,7 +654,7 @@ local function wait_for_cooperative_deck_out_resolution()
 end
 
 local function should_release_cooperative_deck_out_resolution()
-	return is_cooperative_round_ended()
+	return (is_cooperative_round_ended() or replay_round_should_enter_new_round())
 		and MP.GAME.coop_deck_out_waiting
 end
 
@@ -583,7 +696,7 @@ function MP.release_cooperative_deck_out_resolution()
 end
 
 local function should_use_multiplayer_new_round_flow()
-	return MP.LOBBY.code and not G.STATE_COMPLETE
+	return MP.in_match_context and MP.in_match_context() and not G.STATE_COMPLETE
 end
 
 local update_new_round_ref = Game.update_new_round
@@ -597,7 +710,8 @@ function Game:update_new_round(dt)
 		enter_coop_new_round({
 			state_complete = false,
 		})
-	elseif MP.GAME.end_pvp and MP.is_server_resolved_blind() and not is_coop_run_active() then
+	elseif (MP.GAME.end_pvp or (is_offline_replay() and MP.GAME.pvp_deck_out_waiting and replay_round_should_enter_new_round()))
+		and MP.is_server_resolved_blind() and not is_coop_run_active() then
 		enter_pvp_new_round({
 			draw_to_deck = true,
 			state_complete = false,
@@ -606,10 +720,10 @@ function Game:update_new_round(dt)
 	if should_use_multiplayer_new_round_flow() then
 		fail_current_round_if_needed()
 
-		-- Spectator simulates this client's round-end, not a wait for
+		-- Spectator and replay simulate this client's round-end, not a wait for
 		-- another player. Survival / coop "wait for enemy" would freeze
-		-- the replay; a lost round still uses the MP failed-blind payout.
-		if is_spectating_action_sim() then
+		-- playback; a lost round still uses the MP failed-blind payout.
+		if is_spectating_action_sim() or (MP.REPLAY and MP.REPLAY.is_playing) then
 			update_new_round_ref(self, dt)
 			return
 		end
@@ -674,13 +788,12 @@ function Game:update_round_eval(dt)
 end
 
 local function should_handle_empty_deck_selecting_hand()
-	local total_hands = G.GAME and G.GAME.round_resets and G.GAME.round_resets.hands or 0
-	local hands_left = G.GAME and G.GAME.current_round and G.GAME.current_round.hands_left or 0
-	return hands_left < total_hands
+	local hands_played = G.GAME and G.GAME.current_round and G.GAME.current_round.hands_played or 0
+	return hands_played > 0
 		and #G.hand.cards < 1
 		and #G.deck.cards < 1
 		and #(G.play and G.play.cards or {}) < 1
-		and MP.LOBBY.code
+		and MP.in_match_context and MP.in_match_context()
 end
 
 local function handle_empty_deck_selecting_hand()
@@ -689,6 +802,9 @@ local function handle_empty_deck_selecting_hand()
 	G.GAME.current_round.hands_left = 0
 	if not MP.is_server_resolved_blind() then
 		transition_to_state(G.STATES.NEW_ROUND, false)
+	elseif should_use_server_resolved_hand_played_flow() then
+		-- Game:update_hand_played dispatches play_hand once on entry to HAND_PLAYED.
+		transition_to_state(G.STATES.HAND_PLAYED, false)
 	else
 		MP.ACTIONS.play_hand(G.GAME.chips, 0)
 		transition_to_state(G.STATES.HAND_PLAYED, false)
@@ -696,6 +812,9 @@ local function handle_empty_deck_selecting_hand()
 end
 
 local function should_enter_new_round_after_selecting_hand()
+	if is_offline_replay() and MP.is_server_resolved_blind() and replay_round_should_enter_new_round() then
+		return true
+	end
 	if is_cooperative_server_blind() then
 		return is_cooperative_round_ended()
 	end
@@ -732,7 +851,7 @@ function MP.handle_duplicate_end()
 		end
 		return false
 	end
-	if MP.LOBBY.code then
+	if MP.in_match_context and MP.in_match_context() then
 		if MP.GAME.round_ended then
 			if match_domain.mark_duplicate_end and match_domain.mark_duplicate_end() then
 				sendDebugMessage("Duplicate end_round calls prevented.", "MULTIPLAYER")

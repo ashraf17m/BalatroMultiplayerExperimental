@@ -221,10 +221,6 @@ function content_runtime.send_eat_pizza(discards)
 	return call_mp_action("eat_pizza", discards)
 end
 
-function content_runtime.send_magnet()
-	return call_mp_action("magnet")
-end
-
 function content_runtime.apply_fake_back_vouchers(back)
 	return call_table_function(MP, "apply_fake_back_vouchers", back)
 end

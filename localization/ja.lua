@@ -84,15 +84,6 @@ return {
 					"{C:inactive}(現在 {C:mult}+#2#{C:inactive})",
 				},
 			},
-			j_mp_magnet = {
-				name = "マグネット",
-				text = {
-					"{C:attention}#1#{} ラウンド後",
-					"このジョーカーを売ると",
-					"{X:purple,C:white}相手{} の最も売値が高い {C:attention}ジョーカー{}を {C:attention}複製{} する",
-					"{C:inactive}(現在 {C:attention}#2#{C:inactive}/#3#)",
-				},
-			},
 			j_mp_pizza = {
 				name = "ピッツァ",
 				text = {
@@ -439,8 +430,6 @@ return {
 			k_showdown_description = "アンティ2のボスブラインド以降の全てのブラインドがPvPブラインドになっている状態で戦うモードです。",
 			k_survival = "サバイバル",
 			k_survival_description = "PvPブラインドがないモードです。\n通常のBalatroと同じルールで、相手がクリアしたブラインドより先のブラインドをクリアした方の勝ちです。",
-			k_weekly = "ウィークリー",
-			k_weekly_description = "1～2週間ごとに変更される特別なルールセットです。どんなルールかは見てからのお楽しみ！ 現在 ",
 			k_smallworld = "小さな世界",
 			k_smallworld_description = "ゲーム内のほぼすべての要素のうち、4分の3がランダムに出現しなくなるルールです。(β)",
 			k_destabilized = "アンバランス",
@@ -459,9 +448,6 @@ return {
 			k_preview_credit = "製作 @Fantom, @Divvy",
 			k_preview_integration_desc = "カードを出す前にスコアがわかるようになります (確率を含むカードがある場合は最小値と最大値が表示されます)",
 			k_requires_restart = "有効にするには再起動が必要です",
-			k_new_weekly_ruleset = "ウィークリールールセットが新登場！",
-			k_currently_colon = "現在 ",
-			k_sync_locally = "ローカルで同期 (ゲームを再起動します)",
 			k_bans = "出現しないアイテム",
 			k_reworks = "追加､修正されたアイテム",
 			k_ruleset_disabled_the_order_required = "The Order MOD必須のモードです",

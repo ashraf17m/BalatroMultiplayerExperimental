@@ -71,16 +71,6 @@ return {
 					"{C:inactive}(Actualmente {C:mult}+#2#{C:inactive} Multi)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Imán",
-				text = {
-					"Después de {C:attention}#1#{} rondas,",
-					"vende esta carta para {C:attention}Copiar{}",
-					"el {C:attention}Comodín{} de mayor",
-					"valor de venta de tu {X:purple,C:white}Némesis{}",
-					"{C:inactive}(Actualmente {C:attention}#2#{C:inactive}/#3# rondas)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Pizza",
 				text = {
@@ -256,8 +246,6 @@ return {
 			k_standard_description = "El conjunto de reglas estándar, incluye cartas multijugador y cambios al juego base para adaptarse a la estrategia del multijugador.",
 			k_vanilla = "Vanilla",
 			k_vanilla_description = "El conjunto de reglas clásico, sin cartas multijugador, sin modificaciones al contenido del juego base.",
-			k_weekly = "Semanal",
-			k_weekly_description = "Un conjunto de reglas especial que cambia semanal o quincenalmente. ¡Supongo que tendrás que descubrir de qué se trata! Actualmente: ",
 			k_tournament = "Torneo",
 			k_tournament_description = "El conjunto de reglas de torneo, es igual que el conjunto de reglas estándar pero no permite cambiar las opciones de la sala.",
 			k_badlatro = "Badlatro",

@@ -38,13 +38,16 @@ pattern = "function Moveable:align_to_major()"
 position = 'after'
 payload = '''
 if not self or not self.alignment or not self.role then return end
+if not self.alignment.type or not self.alignment.prev_type then return end
+if not self.alignment.offset or not self.alignment.prev_offset then return end
+if not self.alignment.offset.x or not self.alignment.offset.y then return end
+if not self.alignment.prev_offset.x or not self.alignment.prev_offset.y then return end
+if not self.T then return end
+if not self.Mid or not self.Mid.T or not self.Mid.T.w or not self.Mid.T.h or not self.Mid.T.x or not self.Mid.T.y then return end
 if not self.role.major or not self.role.major.T then return end
-if not self.Mid or not self.Mid.T then return end
-if not self.alignment.type then return end
-self.alignment.offset = self.alignment.offset or {}
-self.alignment.offset.x = self.alignment.offset.x or 0
-self.alignment.offset.y = self.alignment.offset.y or 0
-self.role.offset = self.role.offset or {}'''
+if not self.role.major.T.w or not self.role.major.T.h or not self.role.major.T.x or not self.role.major.T.y then return end
+if not self.T.w or not self.T.h or not self.T.x or not self.T.y then return end
+if not self.role.offset then self.role.offset = {} end'''
 match_indent = true
 times = 1
 
@@ -56,7 +59,7 @@ target = "card.lua"
 pattern = 'for i = self.ability.extra.min, self.ability.extra.max do'
 position = "before"
 payload = '''
-local mp_collection = self.area.config.type == "title" and MP.LOBBY.code
+local mp_collection = self.area and self.area.config and self.area.config.type == "title" and MP and MP.in_multiplayer_session and MP.in_multiplayer_session()
 '''
 match_indent = true
 
@@ -80,25 +83,22 @@ G._MP_SET_SEED = args.seed
 '''
 match_indent = true
 
-# relevant only for small world
+# relevant only for small world outside vanilla solo play
 [[patches]]
 [patches.pattern]
 target = "back.lua"
 pattern = '''local card = create_card('Tarot', G.consumeables, nil, nil, nil, nil, v, 'deck')'''
 position = "at"
-payload = '''local card = create_card(MP.legacy_smallworld() and 'Tarot' or G.P_CENTERS[v].set, G.consumeables, nil, nil, nil, nil, v, 'deck')'''
+payload = '''local card = create_card((MP and MP.in_multiplayer_session and MP.in_multiplayer_session() and not (MP.legacy_smallworld and MP.legacy_smallworld())) and G.P_CENTERS[v].set or 'Tarot', G.consumeables, nil, nil, nil, nil, v, 'deck')'''
 match_indent = true
 
-# i was the one who pred this line, i guess it became a problem
+# Keep voucher RNG deterministic while paused during multiplayer sessions
 [[patches]]
 [patches.pattern]
 target = "functions/misc_functions.lua"
 pattern = '''if G.SETTINGS.paused and key ~= 'to_do' then return math.random() end'''
 position = "at"
-payload = '''
--- disabled by Multiplayer because of voucher rng calls while paused 
--- if G.SETTINGS.paused and key ~= 'to_do' then return math.random() end
-'''
+payload = '''if G.SETTINGS.paused and key ~= 'to_do' and not (MP and MP.in_multiplayer_session and MP.in_multiplayer_session()) then return math.random() end'''
 match_indent = true
 
 # mp_exclude function
@@ -124,31 +124,7 @@ end
 '''
 match_indent = true
 
-# One-shot replay diagnostic: shop joker pool fingerprint. Same RNG but different
-# shop cards means the pool array diverged across the restore boundary. Log the
-# ordered pool keys (live vs replay) so the exact composition/order delta is visible.
-[[patches]]
-[patches.pattern]
-target = "functions/common_events.lua"
-pattern = '''return _pool, _pool_key..(not _legendary and G.GAME.round_resets.ante or '')'''
-position = "before"
-payload = '''
-if _type == 'Joker' and G and G.STATES and G.STATE == G.STATES.SHOP and MP.UTILS and MP.UTILS.trace_gameplay then
-	local mode = (MP.REPLAY and MP.REPLAY.is_playing) and 'replay' or 'live'
-	local real_keys, unavail = {}, 0
-	for _, k in ipairs(_pool) do
-		if k == 'UNAVAILABLE' then unavail = unavail + 1
-		elseif #real_keys < 200 then real_keys[#real_keys + 1] = k end
-	end
-	MP.UTILS.trace_gameplay('replay', 'joker_pool', {
-		mode = mode, pool_key = tostring(_pool_key), ante = G.GAME.round_resets.ante,
-		slots = #_pool, real = #real_keys, unavail = unavail, pool_size = _pool_size,
-		object_weights = (SMODS and SMODS.optional_features and SMODS.optional_features.object_weights) or false,
-		keys = table.concat(real_keys, ','),
-	})
-end
-'''
-match_indent = true
+
 
 # Steamodded guard for one-frame deck flashing when switching after set_sprites updates.
 [[patches]]
@@ -177,14 +153,14 @@ if (G.GAME.selected_back and G.GAME.selected_back.name == 'b_aij_patchwork') or 
 match_indent = true
 times = 1
 
-# Fix magic trick suit/rank desync.
+# Fix magic trick suit/rank desync in multiplayer sessions.
 [[patches]]
 [patches.pattern]
 target = "functions/UI_definitions.lua"
 pattern = "local flags = SMODS.calculate_context({create_shop_card = true, set = v.type, cardarea = area})"
 position = 'before'
 payload = '''
-args.front = false
+if MP and MP.in_multiplayer_session and MP.in_multiplayer_session() then args.front = false end
 '''
 match_indent = true
 times = 1
@@ -205,26 +181,26 @@ times = 1
 [[patches]]
 [patches.pattern]
 target = '''=[SMODS _ "src/overrides.lua"]'''
-pattern = "G.P_CENTERS['p_buffoon_normal_'..(math.random(1, 2))]"
+pattern = "return G.P_CENTERS['p_buffoon_normal_'..(math.random(1, 2))]"
 position = 'at'
-payload = "G.P_CENTERS['p_buffoon_normal_'..MP.pack_variant('mp_first_buffoon')]"
+payload = "return G.P_CENTERS['p_buffoon_normal_'..MP.pack_variant('mp_first_buffoon')]"
 match_indent = true
 times = 1
 
 [[patches]]
 [patches.pattern]
 target = "tag.lua"
-pattern = "'p_arcana_mega_'..(math.random(1,2))"
+pattern = "local key = 'p_arcana_mega_'..(math.random(1,2))"
 position = 'at'
-payload = "'p_arcana_mega_'..MP.pack_variant('mp_charm_tag')"
+payload = "local key = 'p_arcana_mega_'..MP.pack_variant('mp_charm_tag')"
 match_indent = true
 times = 1
 
 [[patches]]
 [patches.pattern]
 target = "tag.lua"
-pattern = "'p_celestial_mega_'..(math.random(1,2))"
+pattern = "local key = 'p_celestial_mega_'..(math.random(1,2))"
 position = 'at'
-payload = "'p_celestial_mega_'..MP.pack_variant('mp_meteor_tag')"
+payload = "local key = 'p_celestial_mega_'..MP.pack_variant('mp_meteor_tag')"
 match_indent = true
 times = 1

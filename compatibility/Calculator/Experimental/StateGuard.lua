@@ -12,7 +12,7 @@ local CALC = MP.CALCULATOR_V2
 
 local function preserve_metatable(source, target)
 	local metatable = getmetatable(source)
-	if metatable then pcall(setmetatable, target, metatable) end
+	if type(metatable) == "table" then setmetatable(target, metatable) end
 	return target
 end
 
@@ -75,6 +75,47 @@ local function restore_key_values(target, snapshot)
 	return target
 end
 
+-- Generic scalar rollback. Scoring code (vanilla, SMODS, or any mod) can stamp
+-- ad-hoc one-shot flags on cards and G.GAME (e.g. card.sixth_sense). A fixed
+-- field allowlist silently misses new ones, permanently disabling the joker
+-- that owns the flag. Instead, snapshot every top-level scalar field, restore
+-- them all afterwards, and remove scalar keys the dry run added. Tables,
+-- functions and userdata are deliberately left to the named field handling or
+-- untouched: they may be live objects or shared prototypes whose identity must
+-- survive the preview.
+local function is_snapshot_scalar(value)
+	local value_type = type(value)
+	return value_type ~= "table"
+		and value_type ~= "function"
+		and value_type ~= "userdata"
+		and value_type ~= "thread"
+end
+
+local function snapshot_scalar_fields(target)
+	if type(target) ~= "table" then return nil end
+	local snapshot = { keys = {}, key_set = {}, values = {} }
+	for key, value in pairs(target) do
+		if is_snapshot_scalar(value) then
+			snapshot.keys[#snapshot.keys + 1] = key
+			snapshot.key_set[key] = true
+			snapshot.values[key] = value
+		end
+	end
+	return snapshot
+end
+
+local function restore_scalar_fields(target, snapshot)
+	if not snapshot or type(target) ~= "table" then return end
+	for key, value in pairs(target) do
+		if is_snapshot_scalar(value) and not snapshot.key_set[key] then
+			target[key] = nil
+		end
+	end
+	for _, key in ipairs(snapshot.keys) do
+		target[key] = snapshot.values[key]
+	end
+end
+
 local function snapshot_table_fields(target, fields, copy_fields)
 	if type(target) ~= "table" then return nil end
 
@@ -131,6 +172,16 @@ local function install_noop_mp_function(name, restore_callbacks)
 	end
 end
 
+local function install_noop_smods_function(name, restore_callbacks)
+	if not (SMODS and type(SMODS[name]) == "function") then return end
+
+	local original = SMODS[name]
+	restore_callbacks[#restore_callbacks + 1] = function()
+		SMODS[name] = original
+	end
+	SMODS[name] = function() end
+end
+
 local function snapshot_card(card)
 	return {
 		config_ref = card.config,
@@ -147,26 +198,13 @@ local function snapshot_card(card)
 		vt = deep_copy(card.VT),
 		pinch_ref = card.pinch,
 		pinch = deep_copy(card.pinch),
-		facing = card.facing,
-		sprite_facing = card.sprite_facing,
-		flipping = card.flipping,
-		sell_cost_label = card.sell_cost_label,
-		debuff = card.debuff,
-		seal = card.seal,
-		destroyed = card.destroyed,
-		shattered = card.shattered,
-		vampired = card.vampired,
-		getting_sliced = card.getting_sliced,
+		layered_parallax = card.layered_parallax,
 		lucky_trigger = deep_copy(card.lucky_trigger),
-		highlighted = card.highlighted,
 		area = card.area,
 		parent = card.parent,
-		layered_parallax_ref = card.layered_parallax,
-		layered_parallax = deep_copy(card.layered_parallax),
-		rank = card.rank,
-		sort_id = card.sort_id,
-		unique_val = card.unique_val,
-		ID = card.ID,
+		-- Every scalar field (destroyed, debuff, seal, one-shot joker flags,
+		-- anything a mod stamps) is rolled back generically.
+		scalars = snapshot_scalar_fields(card),
 	}
 end
 
@@ -178,25 +216,11 @@ local function restore_card(card, snapshot)
 	card.T = restore_table(snapshot.t_ref, snapshot.t)
 	card.VT = restore_table(snapshot.vt_ref, snapshot.vt)
 	card.pinch = restore_table(snapshot.pinch_ref, snapshot.pinch)
-	card.facing = snapshot.facing
-	card.sprite_facing = snapshot.sprite_facing
-	card.flipping = snapshot.flipping
-	card.sell_cost_label = snapshot.sell_cost_label
-	card.debuff = snapshot.debuff
-	card.seal = snapshot.seal
-	card.destroyed = snapshot.destroyed
-	card.shattered = snapshot.shattered
-	card.vampired = snapshot.vampired
-	card.getting_sliced = snapshot.getting_sliced
+	card.layered_parallax = snapshot.layered_parallax
 	card.lucky_trigger = snapshot.lucky_trigger
-	card.highlighted = snapshot.highlighted
 	card.area = snapshot.area
 	card.parent = snapshot.parent
-	card.layered_parallax = snapshot.layered_parallax_ref or snapshot.layered_parallax
-	card.rank = snapshot.rank
-	card.sort_id = snapshot.sort_id
-	card.unique_val = snapshot.unique_val
-	card.ID = snapshot.ID
+	restore_scalar_fields(card, snapshot.scalars)
 end
 
 local function collect_cards(ctx)
@@ -305,7 +329,6 @@ local function install_state_only_update_hand_text(replacements)
 		local current_hand = G and G.GAME and G.GAME.current_round and G.GAME.current_round.current_hand
 		if type(current_hand) ~= "table" then return end
 
-		local reset_only_score_param = false
 		if SMODS and SMODS.Scoring_Parameters then
 			local score_param_count = 0
 			local non_score_param_count = 0
@@ -324,7 +347,7 @@ local function install_state_only_update_hand_text(replacements)
 					non_score_param_count = non_score_param_count + 1
 				end
 			end
-			reset_only_score_param = score_param_count == 1
+			local reset_only_score_param = score_param_count == 1
 				and non_score_param_count == 0
 				and vals.StatusText == nil
 				and all_score_params_are_defaults
@@ -627,6 +650,7 @@ function CALC.with_state_guard(ctx, fn)
 	)
 	local highlighted = G.hand and G.hand.highlighted or nil
 	local game = G.GAME or {}
+	local game_scalars = snapshot_scalar_fields(game)
 	local hand_state = deep_copy(game.hands)
 	local current_round_state = deep_copy(game.current_round)
 	local current_hand_state = snapshot_current_hand_state(game)
@@ -720,6 +744,14 @@ function CALC.with_state_guard(ctx, fn)
 	install_noop_global("ease_discard", restore_callbacks)
 	install_noop_global("inc_career_stat", restore_callbacks)
 	install_noop_global("set_hand_usage", restore_callbacks)
+	-- The hand's chips x mult are finalized at final_scoring_step, before the
+	-- destroying-cards phase runs. Everything from there on is consequence
+	-- (destruction flags, remove_playing_cards triggers, shatter/dissolve
+	-- events), never score. Skipping it keeps the preview from stamping
+	-- one-shot joker flags (e.g. Sixth Sense) and from contaminating the
+	-- later min/max probability passes. With no cards destroyed, the
+	-- remove_playing_cards context and the dissolve queue never fire either.
+	install_noop_smods_function("calculate_destroying_cards", restore_callbacks)
 	if type(CALC.install_dry_runtime) == "function" then
 		CALC.install_dry_runtime(restore_callbacks)
 	end
@@ -797,6 +829,7 @@ function CALC.with_state_guard(ctx, fn)
 		game.blind.disabled = blind_fields.disabled
 	end
 	restore_table_fields(game_fields)
+	restore_scalar_fields(game, game_scalars)
 	restore_table_fields(mp_money_state)
 	game.current_scoring_calculation = current_scoring_calculation
 	game.current_scoring_calculation_key = current_scoring_calculation_key

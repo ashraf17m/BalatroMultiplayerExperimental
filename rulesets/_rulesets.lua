@@ -51,7 +51,7 @@ end
 
 function MP.is_ruleset_active(ruleset_name)
 	local key = "ruleset_mp_" .. ruleset_name
-	if MP.LOBBY.code then
+	if ((MP.in_match_context and MP.in_match_context()) or (MP.LOBBY and MP.LOBBY.code)) and MP.LOBBY and MP.LOBBY.config then
 		return MP.LOBBY.config.ruleset == key
 	end
 	return false
@@ -85,7 +85,8 @@ local function apply_base_ruleset_bans()
 		ruleset_key = MP.get_active_ruleset()
 		local gamemode_key = MP.get_active_gamemode and MP.get_active_gamemode() or nil
 		gamemode = gamemode_key and MP.Gamemodes[gamemode_key] or nil
-	elseif MP.LOBBY.code and MP.LOBBY.config.ruleset then
+	elseif ((MP.in_match_context and MP.in_match_context()) or (MP.LOBBY and MP.LOBBY.code))
+		and MP.LOBBY and MP.LOBBY.config and MP.LOBBY.config.ruleset then
 		ruleset_key = MP.LOBBY.config.ruleset
 		gamemode = MP.Gamemodes[MP.LOBBY.config.gamemode]
 	end
@@ -100,21 +101,29 @@ local function apply_base_ruleset_bans()
 			"tags",
 			"blinds",
 		}
-		for _, table in ipairs(banned_tables) do
-			for _, v in ipairs(ruleset["banned_" .. table]) do
-				G.GAME.banned_keys[v] = true
+		local function apply_source_bans(source)
+			if type(source) ~= "table" then
+				return
 			end
-			if gamemode then
-				for _, v in ipairs(gamemode["banned_" .. table]) do
+			for _, table_name in ipairs(banned_tables) do
+				for _, v in ipairs(source["banned_" .. table_name] or {}) do
 					G.GAME.banned_keys[v] = true
 				end
 			end
-			for _, v in pairs(MP.DECK["BANNED_" .. string.upper(table)]) do
+			for _, v in ipairs(source["banned_silent"] or {}) do
 				G.GAME.banned_keys[v] = true
 			end
 		end
-		for _, v in ipairs(ruleset["banned_silent"] or {}) do
-			G.GAME.banned_keys[v] = true
+
+		apply_source_bans(ruleset)
+		apply_source_bans(gamemode)
+		for _, modifier_name in ipairs(MP.MODIFIERS or {}) do
+			apply_source_bans(MP.Layers and MP.Layers[modifier_name] or nil)
+		end
+		for _, table_name in ipairs(banned_tables) do
+			for _, v in pairs(MP.DECK["BANNED_" .. string.upper(table_name)]) do
+				G.GAME.banned_keys[v] = true
+			end
 		end
 	end
 end
@@ -207,9 +216,6 @@ function MP.LoadReworks(ruleset, key)
 	ruleset = ruleset or "vanilla"
 	if string.sub(ruleset, 1, 11) == "ruleset_mp_" then ruleset = string.sub(ruleset, 12, #ruleset) end
 	local function get_rework_chain(ruleset_)
-		if ruleset_ == "vanilla" then
-			return { "vanilla" }
-		end
 		if MP.active_layer_chain then
 			local chain = MP.active_layer_chain(ruleset_)
 			if chain and #chain > 0 then

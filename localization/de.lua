@@ -70,16 +70,6 @@ return {
 					"{C:inactive}(Zurzeit {C:mult}+#2#{C:inactive} Mult)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Magnet",
-				text = {
-					"Nach {C:attention}#1#{} Runden,",
-					"verkaufe diese Karte um eine {C:attention} Kopie{}",
-					"deines {X:purple,C:white} Erzfeinds'{}",
-					"{C:attention}Joker{} mit dem größten verkaufs wert",
-					"{C:inactive}(Zurzeit {C:attention}#2#{C:inactive}/#3# Runden)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Pizza",
 				text = {
@@ -243,8 +233,6 @@ return {
 			k_standard_description = "Der Standard Regelsatz,fügt Mehrspieler Karten und Änderungen hinzu um sich der Mehrspieler Meta anzupassen.",
 			k_vanilla = "Vanilla",
 			k_vanilla_description = "Der Vanilla Regelsatz, Keine Mehrspieler Karten oder Änderungen zum standard Spiel.",
-			k_weekly = "Wöchentlich",
-			k_weekly_description = "Ein spezieller Regelsatz der sich wöchentlich oder jede andere woche ändert . Schätze du must selbst herausfinden was diesmal geändert wurde!Zurzeit: ",
 			k_tournament = "Turnier",
 			k_tournament_description = "Der Turnier Regelsatz, das selbe wie der standard Regelsatz aber du kannst nicht die Lobby Optionen ändern.",
 			k_badlatro = "Badlatro",

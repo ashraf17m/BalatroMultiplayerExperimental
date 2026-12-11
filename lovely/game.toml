@@ -19,7 +19,7 @@ pattern = '''dollars = dollars + G.GAME.interest_amount*math.min(math.floor(G.GA
     end'''
 position = 'after'
 payload = '''
-  if not MP.GAME.comeback_bonus_given then
+  if MP.in_multiplayer_session and MP.in_multiplayer_session() and not MP.GAME.comeback_bonus_given then
 		MP.GAME.comeback_bonus_given = true
 		local comeback_bonus
 
@@ -108,7 +108,7 @@ times = 1
 target = "functions/common_events.lua"
 pattern = '''G.GAME.current_round.hands_left = G.GAME.current_round.hands_left + mod'''
 position = 'after'
-payload = '''if MP.LOBBY.code and MP.is_server_resolved_blind() and mod > 0 then
+payload = '''if ((MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code) and MP.is_server_resolved_blind() and mod > 0 then
 		MP.ACTIONS.play_hand(G.GAME.chips, G.GAME.current_round.hands_left)
 	end'''
 match_indent = true
@@ -119,7 +119,7 @@ times = 1
 target = "functions/button_callbacks.lua"
 pattern = '''G.FUNCS.toggle_shop = function(e)'''
 position = 'after'
-payload = '''if MP.LOBBY.code then
+payload = '''if (MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code then
   MP.ACTIONS.spent_last_shop(to_big(MP.GAME.spent_total) - to_big(MP.GAME.spent_before_shop))
 end'''
 match_indent = true
@@ -131,7 +131,7 @@ target = 'functions/state_events.lua'
 pattern = '''if G.GAME.chips - G.GAME.blind.chips >= 0 then
 add_round_eval_row({dollars = G.GAME.blind.dollars, name='blind1', pitch = pitch})'''
 position = 'at'
-payload = '''if G.GAME.chips - G.GAME.blind.chips >= 0 or MP.is_server_resolved_blind() or (MP.LOBBY.code and MP.GAME.round_failed and not MP.LOBBY.config.no_gold_on_round_loss) then
+payload = '''if G.GAME.chips - G.GAME.blind.chips >= 0 or MP.is_server_resolved_blind() or (((MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code) and MP.GAME.round_failed and not MP.LOBBY.config.no_gold_on_round_loss) then
 add_round_eval_row({dollars = G.GAME.blind.dollars, name='blind1', pitch = pitch})'''
 match_indent = true
 times = 1

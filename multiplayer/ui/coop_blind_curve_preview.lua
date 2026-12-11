@@ -260,7 +260,7 @@ end
 
 local function get_coop_graph_model()
 	local player_count = get_active_coop_player_count()
-	local target_mult, per_player
+	local target_mult, _, per_player
 	if MP.get_coop_target_multiplier then
 		target_mult, _, per_player = MP.get_coop_target_multiplier(player_count)
 	else
@@ -356,13 +356,6 @@ local function place_coop_graph_stake(e, icon_uie)
 	if sprite.move_with_major then
 		sprite:move_with_major(0)
 	end
-end
-
-if BALATRO.set_ui_function then
-	BALATRO.set_ui_function("mp_place_coop_graph_stake", place_coop_graph_stake)
-else
-	G.FUNCS = G.FUNCS or {}
-	G.FUNCS.mp_place_coop_graph_stake = place_coop_graph_stake
 end
 
 function MP.UI.create_coop_blind_curve_demonstration_node()
@@ -665,95 +658,140 @@ function MP.UI.create_coop_blind_scaling_section()
 	}
 end
 
+local function build_curve_bar_column(ante, model, min_bar_h, max_bar_h)
+	local scaled_boss = model.antes[ante]
+	local chip_text = format_preview_chips(scaled_boss)
+	local bar_h = graph_bar_h(scaled_boss, model.max_chips, min_bar_h, max_bar_h, model.antes[1])
+	local bar_color = get_column_color(ante)
+	local is_final_boss = ante == 8
+
+	return {
+		n = G.UIT.C,
+		config = {
+			align = "bm",
+			padding = 0.02,
+			minw = 0.44,
+		},
+		nodes = {
+			-- Chip amount text at top of bar
+			{
+				n = G.UIT.R,
+				config = { align = "cm", padding = 0.01, minh = 0.24 },
+				nodes = {
+					{
+						n = G.UIT.T,
+						config = {
+							text = chip_text,
+							scale = 0.20,
+							colour = is_final_boss and G.C.GOLD or G.C.RED,
+							shadow = true,
+						},
+					},
+				},
+			},
+			-- Visual meter bar
+			{
+				n = G.UIT.R,
+				config = { align = "cm", padding = 0.01 },
+				nodes = {
+					{
+						n = G.UIT.B,
+						config = {
+							w = 0.36,
+							h = bar_h,
+							r = 0.06,
+							colour = bar_color,
+							emboss = 0.04,
+						},
+					},
+				},
+			},
+			-- Ante label badge at the base
+			{
+				n = G.UIT.R,
+				config = {
+					align = "cm",
+					padding = 0.02,
+					r = 0.04,
+					colour = G.C.L_BLACK,
+					emboss = 0.02,
+					minw = 0.38,
+				},
+				nodes = {
+					{
+						n = G.UIT.T,
+						config = {
+							text = "A" .. ante,
+							scale = 0.22,
+							colour = is_final_boss and G.C.GOLD or G.C.UI.TEXT_LIGHT,
+						},
+					},
+				},
+			},
+		},
+	}
+end
+
+local function build_curve_bar_columns(model)
+	local min_bar_h = 0.18
+	local max_bar_h = 1.35
+	local bar_columns = {}
+	for ante = 1, 8 do
+		bar_columns[#bar_columns + 1] = build_curve_bar_column(ante, model, min_bar_h, max_bar_h)
+	end
+	return bar_columns
+end
+
+local function format_player_scaling_text(player_count, per_player, target_mult)
+	if player_count <= 1 and per_player <= 1 then
+		return "1 Player: Base Stake Blinds (Vanilla 1.0x)"
+	end
+	if player_count <= 1 then
+		return string.format("1 Player: Ante 1 (1.0x) -> Ante 8 (%.1fx)", target_mult)
+	end
+	return string.format("%d Players: Ante 1 (1.0x) -> Ante 8 (%.1fx)", player_count, target_mult)
+end
+
+local function build_curve_header_banner(meta)
+	return {
+		n = G.UIT.R,
+		config = { align = "cm", padding = 0.03 },
+		nodes = {
+			{
+				n = G.UIT.R,
+				config = {
+					align = "cm",
+					r = 0.08,
+					outline = 1,
+					outline_colour = G.C.ORANGE,
+					colour = darken(G.C.ORANGE, 0.3),
+					emboss = 0.06,
+					padding = 0.05,
+					minw = 3.9,
+				},
+				nodes = {
+					{
+						n = G.UIT.T,
+						config = {
+							text = "CO-OP BLIND: " .. meta.title,
+							scale = 0.32,
+							colour = G.C.WHITE,
+							shadow = true,
+						},
+					},
+				},
+			},
+		},
+	}
+end
+
 function MP.UI.create_UIBox_coop_blind_curve_preview()
 	local config = (MP.LOBBY and MP.LOBBY.config) or {}
 	local exponent = tonumber(config.coop_blind_scaling_curve) or 1.4
 	local model = get_coop_graph_model()
-	local player_count = model.player_count
-	local per_player = model.per_player
 	local target_mult = model.target_mult
-
 	local meta = get_curve_meta(exponent)
-
-	local min_bar_h = 0.18
-	local max_bar_h = 1.35
-	local bar_columns = {}
-
-	for ante = 1, 8 do
-		local scaled_boss = model.antes[ante]
-		local chip_text = format_preview_chips(scaled_boss)
-		local bar_h = graph_bar_h(scaled_boss, model.max_chips, min_bar_h, max_bar_h, model.antes[1])
-		local bar_color = get_column_color(ante)
-		local is_final_boss = ante == 8
-
-		bar_columns[#bar_columns + 1] = {
-			n = G.UIT.C,
-			config = {
-				align = "bm",
-				padding = 0.02,
-				minw = 0.44,
-			},
-			nodes = {
-				-- Chip amount text at top of bar
-				{
-					n = G.UIT.R,
-					config = { align = "cm", padding = 0.01, minh = 0.24 },
-					nodes = {
-						{
-							n = G.UIT.T,
-							config = {
-								text = chip_text,
-								scale = 0.20,
-								colour = is_final_boss and G.C.GOLD or G.C.RED,
-								shadow = true,
-							},
-						},
-					},
-				},
-				-- Visual meter bar
-				{
-					n = G.UIT.R,
-					config = { align = "cm", padding = 0.01 },
-					nodes = {
-						{
-							n = G.UIT.B,
-							config = {
-								w = 0.36,
-								h = bar_h,
-								r = 0.06,
-								colour = bar_color,
-								emboss = 0.04,
-							},
-						},
-					},
-				},
-				-- Ante label badge at the base
-				{
-					n = G.UIT.R,
-					config = {
-						align = "cm",
-						padding = 0.02,
-						r = 0.04,
-						colour = G.C.L_BLACK,
-						emboss = 0.02,
-						minw = 0.38,
-					},
-					nodes = {
-						{
-							n = G.UIT.T,
-							config = {
-								text = "A" .. ante,
-								scale = 0.22,
-								colour = is_final_boss and G.C.GOLD or G.C.UI.TEXT_LIGHT,
-							},
-						},
-					},
-				},
-			},
-		}
-	end
-
-	local ante8_boss = model.antes[8]
+	local bar_columns = build_curve_bar_columns(model)
 	local num_fmt = number_format or tostring
 
 	return {
@@ -772,37 +810,7 @@ function MP.UI.create_UIBox_coop_blind_curve_preview()
 				n = G.UIT.C,
 				config = { align = "cm", padding = 0.04 },
 				nodes = {
-					-- Header Banner (Balatro Blind Card style)
-					{
-						n = G.UIT.R,
-						config = { align = "cm", padding = 0.03 },
-						nodes = {
-							{
-								n = G.UIT.R,
-								config = {
-									align = "cm",
-									r = 0.08,
-									outline = 1,
-									outline_colour = G.C.ORANGE,
-									colour = darken(G.C.ORANGE, 0.3),
-									emboss = 0.06,
-									padding = 0.05,
-									minw = 3.9,
-								},
-								nodes = {
-									{
-										n = G.UIT.T,
-										config = {
-											text = "CO-OP BLIND: " .. meta.title,
-											scale = 0.32,
-											colour = G.C.WHITE,
-											shadow = true,
-										},
-									},
-								},
-							},
-						},
-					},
+					build_curve_header_banner(meta),
 					-- Subtitle explanation
 					{
 						n = G.UIT.R,
@@ -855,7 +863,7 @@ function MP.UI.create_UIBox_coop_blind_curve_preview()
 										n = G.UIT.T,
 										config = {
 											id = "coop_preview_popup_ante8_boss",
-											text = "Ante 8 Boss: " .. num_fmt(ante8_boss) .. " (" .. string.format("%.1fx", target_mult) .. ")",
+											text = "Ante 8 Boss: " .. num_fmt(model.antes[8]) .. " (" .. string.format("%.1fx", target_mult) .. ")",
 											scale = 0.26,
 											colour = G.C.GOLD,
 											shadow = true,
@@ -874,13 +882,7 @@ function MP.UI.create_UIBox_coop_blind_curve_preview()
 								n = G.UIT.T,
 								config = {
 									id = "coop_preview_popup_player_scaling",
-									text = (player_count <= 1 and per_player <= 1) and "1 Player: Base Stake Blinds (Vanilla 1.0x)"
-										or (player_count <= 1 and string.format("1 Player: Ante 1 (1.0x) -> Ante 8 (%.1fx)", target_mult))
-										or string.format(
-											"%d Players: Ante 1 (1.0x) -> Ante 8 (%.1fx)",
-											player_count,
-											target_mult
-										),
+									text = format_player_scaling_text(model.player_count, model.per_player, target_mult),
 									scale = 0.20,
 									colour = G.C.UI.TEXT_LIGHT,
 									shadow = true,

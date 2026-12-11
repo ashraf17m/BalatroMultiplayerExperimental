@@ -286,18 +286,11 @@ local function create_customization_tab()
 		or tonumber(MP.PLATFORM.SMODS.get_config_value("calculator.backend", 1, MP)) == 2
 	local blind_colour_count = MP.UTILS.get_blind_col_count()
 	local blind_def = (G and G.P_BLINDS and G.P_BLINDS[MP.UTILS.blind_col_numtokey(MP.LOBBY.client.blind_col)] or nil)
-	local blind_anim = BALATRO.create_animated_sprite(
-		0,
-		0,
-		1.4,
-		1.4,
-		BALATRO.get_animation_atlas("mp_player_blind_col"),
-		blind_def and blind_def.pos or { x = 0, y = 0 }
+	local blind_anim = MP.UI.BlindChip.create_animated(
+		"mp_player_blind_col",
+		blind_def and blind_def.pos or { x = 0, y = 0 },
+		1.4
 	)
-	blind_anim:define_draw_steps({
-		{ shader = "dissolve", shadow_height = 0.05 },
-		{ shader = "dissolve" },
-	})
 	MP.CALCULATOR_LABELS.text = MP.UTILS.get_calculator_label("text")
 	MP.CALCULATOR_LABELS.button = MP.UTILS.get_calculator_label("button")
 	local calculator_input_specs = {
@@ -438,21 +431,15 @@ end)
 BALATRO.set_ui_function("change_blind_col", function(args)
 	local blind_col = MP.UTILS.save_blind_col(args.to_val)
 	local sprite = BALATRO.get_overlay_element_by_id("blind_col_changer_sprite")
-	local next_sprite = BALATRO.create_animated_sprite(
-		0,
-		0,
-		1.4,
-		1.4,
-		BALATRO.get_animation_atlas("mp_player_blind_col"),
-		(G and G.P_BLINDS and G.P_BLINDS[MP.UTILS.blind_col_numtokey(blind_col)] or nil).pos
+	local blind_def = G and G.P_BLINDS and G.P_BLINDS[MP.UTILS.blind_col_numtokey(blind_col)] or nil
+	local next_sprite = MP.UI.BlindChip.create_animated(
+		"mp_player_blind_col",
+		blind_def and blind_def.pos or { x = 0, y = 0 },
+		1.4
 	)
 	MP.UI.UTILS.replace_config_object(sprite, next_sprite, {
 		recalculate_object = false,
 		recalculate_ui_box = false,
-	})
-	next_sprite:define_draw_steps({
-		{ shader = "dissolve", shadow_height = 0.05 },
-		{ shader = "dissolve" },
 	})
 	BALATRO.recalculate_ui(sprite)
 	local option = BALATRO.get_overlay_element_by_id("blind_col_changer_option")

@@ -27,11 +27,6 @@ function BALATRO.recalculate_hud_blind()
 	return BALATRO.recalculate_ui(BALATRO.get_hud_blind())
 end
 
-function BALATRO.get_hud()
-	local root = G
-	return root and root.HUD or nil
-end
-
 function BALATRO.get_hud_element_by_id(id)
 	local hud = (G and G.HUD or nil)
 	return hud and hud.get_UIE_by_ID and hud:get_UIE_by_ID(id) or nil
@@ -53,11 +48,6 @@ end
 function BALATRO.get_room_attach()
 	local root = G
 	return root and root.ROOM_ATTACH or nil
-end
-
-function BALATRO.get_main_menu_ui()
-	local root = G
-	return root and root.MAIN_MENU_UI or nil
 end
 
 function BALATRO.set_main_menu_ui(ui)

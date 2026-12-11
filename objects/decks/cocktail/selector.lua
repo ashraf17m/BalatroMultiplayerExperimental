@@ -334,42 +334,43 @@ local function install_cocktail_card_hooks(runtime)
 		end,
 	})
 
-	MP.HOOKS.register_method_hook(Card, "Card", "draw", "mp.cocktail.edit_badge", {
-		after = function(ctx, self)
-			if G.STAGE == G.STAGES.MAIN_MENU then
-				if not self.children.view_deck then
-					self.children.view_deck = UIBox({
-						definition = {
-							n = G.UIT.ROOT,
-							config = { align = "cm", padding = 0.1, r = 0.1, colour = G.C.CLEAR },
-							nodes = {
-								{
-									n = G.UIT.R,
-									config = {
-										align = "cm",
-										padding = 0.05,
-										r = 0.1,
-										colour = adjust_alpha(G.C.BLACK, 0.5),
-										func = "set_button_pip",
-										focus_args = { button = "triggerright", orientation = "bm", scale = 0.6 },
-										button = "deck_info",
-									},
-									nodes = {
-										build_cocktail_edit_badge_text_row("k_edit", 0.48),
-										build_cocktail_edit_badge_text_row("k_deck", 0.38),
-									},
+	local cocktail_card_draw_ref = Card.draw
+	function Card:draw(layer)
+		cocktail_card_draw_ref(self, layer)
+		if G and G.STAGES and G.STAGE == G.STAGES.MAIN_MENU and is_cocktail_select(runtime, self) then
+			if not self.children.view_deck then
+				self.children.view_deck = UIBox({
+					definition = {
+						n = G.UIT.ROOT,
+						config = { align = "cm", padding = 0.1, r = 0.1, colour = G.C.CLEAR },
+						nodes = {
+							{
+								n = G.UIT.R,
+								config = {
+									align = "cm",
+									padding = 0.05,
+									r = 0.1,
+									colour = adjust_alpha(G.C.BLACK, 0.5),
+									func = "set_button_pip",
+									focus_args = { button = "triggerright", orientation = "bm", scale = 0.6 },
+									button = "deck_info",
+								},
+								nodes = {
+									build_cocktail_edit_badge_text_row("k_edit", 0.48),
+									build_cocktail_edit_badge_text_row("k_deck", 0.38),
 								},
 							},
 						},
-						config = { align = "cm", offset = { x = 0, y = 0 }, major = self, parent = self },
-					})
-					self.children.view_deck.states.collide.can = false
-				end
-				local bool = self.states.hover.is and is_cocktail_select(runtime, self)
-				self.children.view_deck.states.visible = bool
+					},
+					config = { align = "cm", offset = { x = 0, y = 0 }, major = self, parent = self },
+				})
+				self.children.view_deck.states.collide.can = false
 			end
-		end,
-	})
+			self.children.view_deck.states.visible = not not (self.states and self.states.hover and self.states.hover.is)
+		elseif self.children and self.children.view_deck then
+			self.children.view_deck.states.visible = false
+		end
+	end
 
 	SMODS.DrawStep({
 		key = "mp_cocktail_forced",

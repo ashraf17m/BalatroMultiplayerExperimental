@@ -10,8 +10,7 @@ local function get_balatro()
 end
 
 local function get_profile_prefix()
-	local profile = (G and G.SETTINGS and G.SETTINGS["profile"] or 1)
-	return tostring(profile) .. "/"
+	return MP.UTILS.get_profile_prefix()
 end
 
 local function get_resume_slot_path(slot_index)
@@ -102,33 +101,20 @@ local function load_latest_snapshot()
 	return latest, nil, latest_index, slots
 end
 
+function RECONNECT_PERSISTENCE.load_saved_resume()
+	return load_latest_snapshot()
+end
+
 local function make_snapshot_id()
 	-- The table address distinguishes saves within one second without touching gameplay RNG.
 	return tostring(os.time()) .. "-" .. tostring({})
 end
 
-function RECONNECT_PERSISTENCE.load_saved_resume_run_snapshot()
-	local latest, err = load_latest_snapshot()
-	if not latest then
-		return nil, err
-	end
-	return latest.run_snapshot
-end
-
-function RECONNECT_PERSISTENCE.load_saved_resume_meta_snapshot()
-	local latest, err = load_latest_snapshot()
-	if not latest then
-		return nil, err
-	end
-	return latest.meta_snapshot
-end
-
-function RECONNECT_PERSISTENCE.save_resume_snapshots(run_snapshot, meta_snapshot)
+local function write_resume_snapshots(run_snapshot, meta_snapshot, slots)
 	if type(run_snapshot) ~= "table" or type(meta_snapshot) ~= "table" then
 		return false
 	end
 
-	local slots = load_snapshot_slots()
 	local latest_index, latest = select_latest_snapshot(slots)
 	local target_index = latest_index == 1 and 2 or 1
 	local revision = latest and latest.revision + 1 or 1
@@ -150,12 +136,16 @@ function RECONNECT_PERSISTENCE.save_resume_snapshots(run_snapshot, meta_snapshot
 	return not not (written and written.snapshot_id == snapshot_id and written.revision == revision)
 end
 
-function RECONNECT_PERSISTENCE.save_resume_meta_snapshot(meta_snapshot)
-	local latest = load_latest_snapshot()
+function RECONNECT_PERSISTENCE.save_resume_snapshots(run_snapshot, meta_snapshot)
+	return write_resume_snapshots(run_snapshot, meta_snapshot, load_snapshot_slots())
+end
+
+function RECONNECT_PERSISTENCE.save_resume_meta_snapshot(meta_snapshot, latest, slots)
+	latest = latest or RECONNECT_PERSISTENCE.load_saved_resume()
 	if not latest then
 		return false
 	end
-	return RECONNECT_PERSISTENCE.save_resume_snapshots(latest.run_snapshot, meta_snapshot)
+	return write_resume_snapshots(latest.run_snapshot, meta_snapshot, slots or load_snapshot_slots())
 end
 
 function RECONNECT_PERSISTENCE.has_saved_resume()

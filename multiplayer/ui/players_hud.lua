@@ -97,7 +97,7 @@ end
 
 local function score_scale(score_value, large_scale, small_scale)
 	local preferred_scale = large_scale or 0.26
-	local minimum_scale = small_scale or math.min(preferred_scale, 0.3)
+	local minimum_scale = small_scale or math.min(preferred_scale * 5 / 7, 0.3)
 	local digits = score_digit_length(score_value)
 	if digits <= 5 then
 		return preferred_scale
@@ -111,7 +111,7 @@ end
 local function update_score_display_table(display, score_text, score_int, prefer_score_int)
 	local score_display = display or {}
 	local parsed_score = score_int or parse_score_int(score_text)
-	score_display.text = format_score_text(score_text, parsed_score, prefer_score_int)
+	score_display.text = format_score_text(score_text, parsed_score)
 	score_display.raw_text = tostring(score_text or "0")
 	score_display.score_int = parsed_score
 	score_display.prefer_score_int = prefer_score_int
@@ -273,14 +273,14 @@ BALATRO.set_ui_function("mp_players_hud_score_text_update", function(e)
 		local _, live_chips = get_self_live_score_display()
 		if live_chips ~= nil then
 			local live_int = try_parse_score_int(tostring(live_chips))
-			new_text = format_score_text(tostring(live_chips), live_int, true)
+			new_text = format_score_text(tostring(live_chips), live_int)
 			score_for_scale = live_int or tostring(live_chips)
 		else
-			new_text = format_score_text(score_display.raw_text, score_display.score_int, score_display.prefer_score_int ~= false)
+			new_text = format_score_text(score_display.raw_text, score_display.score_int)
 			score_for_scale = score_display.score_int or score_display.raw_text
 		end
 	else
-		new_text = format_score_text(score_display.raw_text, score_display.score_int, score_display.prefer_score_int ~= false)
+		new_text = format_score_text(score_display.raw_text, score_display.score_int)
 		score_for_scale = score_display.score_int or score_display.raw_text
 	end
 	if score_display.text ~= new_text or (e.config.text and e.config.text ~= new_text) then
@@ -684,6 +684,33 @@ shared.ease_standings_score_number = ease_standings_score_number
 shared.get_eased_score_display = get_eased_score_display
 shared.get_standings_stat_display = get_standings_stat_display
 
+local is_offline_replay = MP.is_offline_replay
+
+local function resolve_self_player_id()
+	if MP.get_self_player_id then
+		return MP.get_self_player_id()
+	end
+	if is_offline_replay() then
+		return MP.REPLAY and MP.REPLAY.viewpoint_player_id or nil
+	end
+	return (G and G.MP_ID or nil)
+end
+
+local function resolve_viewed_player_id()
+	if is_offline_replay() then
+		return resolve_self_player_id()
+	end
+	local spec = MP.SPECTATOR
+	if spec and spec.is_spectating and spec.target_player_id then
+		return spec.target_player_id
+	end
+	return resolve_self_player_id()
+end
+
+shared.is_offline_replay = is_offline_replay
+shared.resolve_self_player_id = resolve_self_player_id
+shared.resolve_viewed_player_id = resolve_viewed_player_id
+
 -- ============================================================================
 -- SECTION 2: SHARED TEAMMATES & BLIND STYLING
 -- (Consolidated from players_hud_shared_teammate_view.lua)
@@ -697,9 +724,10 @@ local function get_shared_team_lives(team_idx)
 		return (MP.GAME and (MP.GAME.team_lives or MP.GAME.lives)) or 0
 	end
 
+	local self_id = resolve_self_player_id()
 	if MP.LOBBY and MP.LOBBY.players and MP.GAME and MP.GAME.enemies then
 		for _, lobby_player in ipairs(MP.LOBBY.players) do
-			if (lobby_player.team or 1) == team_idx and lobby_player.id ~= ((G and G.MP_ID or nil)) then
+			if (lobby_player.team or 1) == team_idx and lobby_player.id ~= self_id then
 				local enemy = MP.GAME.enemies[lobby_player.id]
 				if enemy and enemy.team_lives ~= nil then
 					return enemy.team_lives
@@ -724,7 +752,6 @@ shared.create_player_blind_icon_object = BALATRO.create_player_blind_icon_object
 -- ============================================================================
 
 
-local create_text_label = shared.create_text_label
 local create_player_blind_icon_object = shared.create_player_blind_icon_object
 
 local function create_floating_icon_anchor(player, size, offset, id)
@@ -976,15 +1003,7 @@ shared.create_blind_style_row = create_blind_style_row
 -- ============================================================================
 
 
-local create_text_label = shared.create_text_label
-local create_stat_text_label = shared.create_stat_text_label or create_text_label
-local create_rank_label = shared.create_rank_label
-local create_player_blind_icon_object = shared.create_player_blind_icon_object
-local create_stake_score_box = shared.create_stake_score_box
 local create_blind_style_palette = shared.create_blind_style_palette
-local get_eased_score_display = shared.get_eased_score_display
-local get_standings_stat_display = shared.get_standings_stat_display
-local create_blind_style_row = shared.create_blind_style_row
 
 shared.PVP_HUD_LAYOUT_REVISION = "pvp_hud_2026_09_01_native_blind_hud"
 
@@ -1170,41 +1189,14 @@ local function create_full_list_columns(entries, create_entry, column_size, colu
 end
 
 local function create_full_standings_pager(page, page_count)
-	if not (page_count and page_count > 1) then
-		return nil
-	end
-
-	return {
-		n = G.UIT.R,
-		config = { align = "cm", padding = 0.02, colour = G.C.CLEAR },
-		nodes = {
-			MP.UI.ROW_LAYOUT.create_button_from_spec({
-				label = "<",
-				button = "mp_full_standings_prev_page",
-				minw = 0.52,
-				minh = 0.34,
-				scale = 0.38,
-				colour = G.C.RED,
-			}),
-			{ n = G.UIT.B, config = { w = 0.08, h = 0.01 } },
-			{
-				n = G.UIT.C,
-				config = { align = "cm", minw = 1.0, padding = 0.02, colour = G.C.CLEAR },
-				nodes = {
-					create_text_label(tostring(page) .. "/" .. tostring(page_count), 0.35, G.C.UI.TEXT_LIGHT),
-				},
-			},
-			{ n = G.UIT.B, config = { w = 0.08, h = 0.01 } },
-			MP.UI.ROW_LAYOUT.create_button_from_spec({
-				label = ">",
-				button = "mp_full_standings_next_page",
-				minw = 0.52,
-				minh = 0.34,
-				scale = 0.38,
-				colour = G.C.GREEN,
-			}),
-		},
-	}
+	return MP.UI.UTILS.create_pager({
+		page = page,
+		page_count = page_count,
+		prev_button = "mp_full_standings_prev_page",
+		next_button = "mp_full_standings_next_page",
+		use_row_layout = true,
+		button_shadow = false,
+	})
 end
 
 local function create_compact_stack_panel(rows, minw, full_list)
@@ -1524,11 +1516,6 @@ shared.COMPACT_STANDINGS_STYLE = COMPACT_STANDINGS_STYLE
 
 local get_player_blind_main_colour = shared.get_player_blind_main_colour
 local calculate_standings_average = shared.calculate_standings_average
-local create_compact_standings_entry = shared.create_compact_standings_entry
-local create_compact_standings_nodes = shared.create_compact_standings_nodes
-local get_eased_score_display = shared.get_eased_score_display
-local get_player_score_display = shared.get_player_score_display
-local get_standings_stat_display = shared.get_standings_stat_display
 
 local function get_ffa_rank_colour(rank)
 	if rank == 1 then
@@ -1566,9 +1553,10 @@ function MP.UI.refresh_ffa_standings_score_targets(players)
 			delay = shared.PVP_SCORE_EASE_DELAY,
 		})
 	end
+	return average_data
 end
 
-function MP.UI.refresh_ffa_standings_stat_targets(players)
+function MP.UI.refresh_ffa_standings_stat_targets(players, average_data)
 	if not get_standings_stat_display then
 		return
 	end
@@ -1581,9 +1569,9 @@ function MP.UI.refresh_ffa_standings_stat_targets(players)
 		end
 	end
 
-	local average_data = MP.UI.calculate_ffa_average(standings_players)
-	if average_data.show_average then
-		get_standings_stat_display("average_standings_hands", "ffa", average_data.total_hands)
+	local resolved_average = average_data or MP.UI.calculate_ffa_average(standings_players)
+	if resolved_average.show_average then
+		get_standings_stat_display("average_standings_hands", "ffa", resolved_average.total_hands)
 	end
 end
 
@@ -1615,8 +1603,8 @@ local function create_ffa_compact_entry(player, pvp_col)
 	}, pvp_col)
 end
 
-function MP.UI.create_ffa_standings_nodes(full_list)
-	local players = MP.UI.get_sorted_players()
+function MP.UI.create_ffa_standings_nodes(full_list, passed_players)
+	local players = passed_players or MP.UI.get_sorted_players()
 	local average_data = MP.UI.calculate_ffa_average(players)
 	local pvp_col = G.C.MULTIPLAYER or HEX("AC3232")
 
@@ -1642,12 +1630,6 @@ end
 -- (Consolidated from players_hud_teams_view.lua)
 -- ============================================================================
 
-local get_shared_team_lives = shared.get_shared_team_lives
-local calculate_standings_average = shared.calculate_standings_average
-local create_compact_standings_entry = shared.create_compact_standings_entry
-local create_compact_standings_nodes = shared.create_compact_standings_nodes
-local get_eased_score_display = shared.get_eased_score_display
-local get_standings_stat_display = shared.get_standings_stat_display
 
 local get_team_score_display
 
@@ -1745,23 +1727,23 @@ function MP.UI.refresh_team_standings_score_targets(players)
 			delay = shared.PVP_SCORE_EASE_DELAY,
 		})
 	end
-	return active_teams
+	return active_teams, average_data
 end
 
-function MP.UI.refresh_team_standings_stat_targets(players)
+function MP.UI.refresh_team_standings_stat_targets(players, active_teams, average_data)
 	if not get_standings_stat_display then
 		return
 	end
 
-	local active_teams = build_active_teams(players or MP.UI.get_sorted_players())
-	for _, team in ipairs(active_teams) do
+	local resolved_teams = active_teams or build_active_teams(players or MP.UI.get_sorted_players())
+	for _, team in ipairs(resolved_teams) do
 		get_standings_stat_display("team_standings_lives", team.id, team.shared_lives)
 		get_standings_stat_display("team_standings_hands", team.id, team.total_hands)
 	end
 
-	local average_data = calculate_team_average(active_teams)
-	if average_data.show_average then
-		get_standings_stat_display("average_standings_hands", "teams", average_data.total_hands)
+	local resolved_average = average_data or calculate_team_average(resolved_teams)
+	if resolved_average.show_average then
+		get_standings_stat_display("average_standings_hands", "teams", resolved_average.total_hands)
 	end
 end
 
@@ -1788,11 +1770,11 @@ local function create_team_compact_entry(team, pvp_col)
 	}, pvp_col)
 end
 
-function MP.UI.create_teams_standings_nodes(full_list)
-	local players = MP.UI.get_sorted_players()
+function MP.UI.create_teams_standings_nodes(full_list, passed_players, passed_active_teams, passed_average_data)
+	local players = passed_players or MP.UI.get_sorted_players()
 	local pvp_col = G.C.MULTIPLAYER or HEX("AC3232")
-	local active_teams = build_active_teams(players)
-	local average_data = calculate_team_average(active_teams)
+	local active_teams = passed_active_teams or build_active_teams(players)
+	local average_data = passed_average_data or calculate_team_average(active_teams)
 
 	return create_compact_standings_nodes({
 		full_list = full_list,
@@ -1821,9 +1803,8 @@ end
 -- Teams standings live in players_hud_teams_view.lua.
 
 
-local function get_self_player_id()
-	return (G and G.MP_ID or nil)
-end
+local get_self_player_id = shared.resolve_self_player_id
+local get_viewed_player_id = shared.resolve_viewed_player_id
 
 local function get_lobby_player(player_id)
 	if player_id == nil then
@@ -1850,6 +1831,12 @@ end
 local player_is_spectator = MP.is_spectator_player
 
 local function client_is_spectator()
+	if is_offline_replay() then
+		if get_self_player_id() ~= nil then
+			return player_is_spectator(MP.get_self_lobby_player and MP.get_self_lobby_player())
+		end
+		return true
+	end
 	if MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role) then
 		return true
 	end
@@ -1863,7 +1850,7 @@ local function build_self_standings_player()
 	end
 
 	local spec = MP.SPECTATOR
-	if spec and spec.is_spectating and spec.target_player_id then
+	if spec and spec.is_spectating and not is_offline_replay() and spec.target_player_id then
 		local target_id = spec.target_player_id
 		local lobby_player = get_lobby_player(target_id)
 		return {
@@ -1883,6 +1870,21 @@ local function build_self_standings_player()
 	end
 
 	if client_is_spectator() then
+		local is_sp_replay = MP.is_singleplayer_replay and MP.is_singleplayer_replay()
+		if is_offline_replay() and not is_sp_replay and spec and spec.target_player_id then
+			return {
+				id = spec.target_player_id,
+				username = spec.target_username or "Player",
+				score_text = tostring(MP.GAME.score_text or "0"),
+				score_display_int = MP.GAME.score_display,
+				hands = get_local_hands_left(),
+				lives = MP.GAME.lives or 0,
+				is_self = true,
+				team = 1,
+				blind_col = (MP.UTILS and MP.UTILS.get_blind_col and MP.UTILS.get_blind_col()) or 1,
+				config = nil,
+			}
+		end
 		return nil
 	end
 
@@ -1896,19 +1898,18 @@ local function build_self_standings_player()
 	local target_score_text = tostring(MP.GAME.score_text or "0")
 	local live_chips_text, live_chips = get_self_live_score_display()
 	local self_score_text = (live_chips_text and live_chips ~= nil) and live_chips_text or target_score_text
-	local target_score_int = (MP.GAME.synced_score and not (MP.INSANE_INT and MP.INSANE_INT.is_empty and MP.INSANE_INT.is_empty(MP.GAME.synced_score)) and MP.GAME.synced_score)
-		or parse_score_int(target_score_text)
+	local target_score_int = parse_score_int(target_score_text)
 	local self_score_int = (live_chips ~= nil and try_parse_score_int(self_score_text))
 		or (MP.GAME.score_display and not (MP.INSANE_INT and MP.INSANE_INT.is_empty and MP.INSANE_INT.is_empty(MP.GAME.score_display)) and MP.GAME.score_display)
 		or target_score_int
 	return {
 		id = player_id,
-		username = (lobby_player and lobby_player.username) or lobby_client.username or "You",
+		username = (lobby_player and lobby_player.username) or lobby_client.username or (spec and spec.target_username) or "You",
 		score_text = self_score_text,
 		score_target_int = target_score_int,
 		score_display_int = self_score_int,
 		hands = get_local_hands_left(),
-		lives = MP.GAME.lives or 0,
+		lives = MP.GAME.lives or (lobby_player and lobby_player.lives) or 0,
 		is_self = true,
 		team = (lobby_player and lobby_player.team) or 1,
 		blind_col = (MP.UTILS and MP.UTILS.get_blind_col and MP.UTILS.get_blind_col())
@@ -2000,7 +2001,7 @@ local function add_duels_opponent_standings_player(players, included_ids, enemie
 	local nemesis = opponents.get_nemesis_lobby_player and opponents.get_nemesis_lobby_player() or nil
 	local nemesis_id = nemesis and nemesis.id
 	if not nemesis_id then
-		local ref_id = (MP.SPECTATOR and MP.SPECTATOR.is_spectating and MP.SPECTATOR.target_player_id) or get_self_player_id()
+		local ref_id = get_viewed_player_id()
 		local p = get_lobby_player(ref_id)
 		nemesis_id = p and p.nemesis_player_id
 	end
@@ -2126,9 +2127,8 @@ function MP.UI.get_sorted_players()
 	return players
 end
 
-function MP.UI.get_pvp_score_to_beat()
-	local ref_player_id = (MP.SPECTATOR and MP.SPECTATOR.is_spectating and MP.SPECTATOR.target_player_id)
-		or get_self_player_id()
+function MP.UI.get_pvp_score_to_beat(sorted_players)
+	local ref_player_id = get_viewed_player_id()
 
 	-- 1. Duel Bye: Solo player facing the Boss Blind target
 	if MP.is_duel_bye_blind and MP.is_duel_bye_blind() then
@@ -2142,13 +2142,12 @@ function MP.UI.get_pvp_score_to_beat()
 		local get_amt = BALATRO.get_blind_amount or (type(get_blind_amount) == "function" and get_blind_amount)
 		local boss_chips = (get_amt and get_amt(ante) or 300) * mult * scaling
 		local boss_int = MP.INSANE_INT and MP.INSANE_INT.from_number and MP.INSANE_INT.from_number(boss_chips)
-		local num_fmt = number_format or (type(number_format) == "function" and number_format)
-		return boss_int, num_fmt and num_fmt(boss_chips) or tostring(boss_chips)
+		return boss_int, number_format and number_format(boss_chips) or tostring(boss_chips)
 	end
 
 	-- 2. Duels: Direct 1v1 opponent score
 	if MP.is_duels_mode and MP.is_duels_mode() then
-		local players = MP.UI.get_sorted_players()
+		local players = sorted_players or MP.UI.get_sorted_players()
 		for _, player in ipairs(players) do
 			if player.is_duels_nemesis then
 				local score_val = player.score_int
@@ -2184,7 +2183,7 @@ function MP.UI.get_pvp_score_to_beat()
 
 	-- 3. Teams: Highest opposing team aggregate score
 	if MP.is_teams_mode and MP.is_teams_mode() then
-		local players = MP.UI.get_sorted_players()
+		local players = sorted_players or MP.UI.get_sorted_players()
 		local ref_team_id = nil
 		for _, p in ipairs(players) do
 			if (ref_player_id and p.id == ref_player_id) or p.is_self then
@@ -2223,7 +2222,7 @@ function MP.UI.get_pvp_score_to_beat()
 	end
 
 	-- 4. FFA: Dependent on pvp_score_rule
-	local players = MP.UI.get_sorted_players()
+	local players = sorted_players or MP.UI.get_sorted_players()
 	local config = MP.LOBBY and MP.LOBBY.config or {}
 	local score_rule = config.pvp_score_rule or "highest"
 
@@ -2293,6 +2292,9 @@ end
 
 
 local function get_player_list_mode()
+	if MP.is_singleplayer_replay and MP.is_singleplayer_replay() then
+		return nil
+	end
 	if MP.is_teams_mode and MP.is_teams_mode() then
 		return "teams"
 	end
@@ -2303,9 +2305,11 @@ local function get_player_list_mode()
 end
 
 function MP.UI.using_standings_blind_hud()
+	local in_match = (MP.in_match_context and MP.in_match_context())
+		or (MP.LOBBY and MP.LOBBY.code)
+		or is_offline_replay()
 	return not not (
-		MP.LOBBY
-		and MP.LOBBY.code
+		in_match
 		and MP.is_pvp_boss
 		and MP.is_pvp_boss()
 		and get_player_list_mode()
@@ -2319,12 +2323,12 @@ local function stringify_signature_value(value)
 	return tostring(value)
 end
 
-local function build_player_list_signature(mode)
+local function build_player_list_signature(mode, passed_players)
 	if not mode then
 		return "none"
 	end
 
-	local players = MP.UI.get_sorted_players and MP.UI.get_sorted_players() or {}
+	local players = passed_players or (MP.UI.get_sorted_players and MP.UI.get_sorted_players()) or {}
 	local parts = {
 		mode,
 		"layout=" .. stringify_signature_value(shared.PVP_HUD_LAYOUT_REVISION),
@@ -2347,29 +2351,33 @@ local function build_player_list_signature(mode)
 	return table.concat(parts, ";")
 end
 
-local function refresh_score_targets(mode)
-	local players = MP.UI.get_sorted_players and MP.UI.get_sorted_players() or nil
+local function refresh_score_targets(mode, passed_players)
+	local players = passed_players or (MP.UI.get_sorted_players and MP.UI.get_sorted_players()) or nil
+	local active_teams = nil
+	local team_average = nil
 	if mode == "teams" and MP.UI.refresh_team_standings_score_targets then
-		MP.UI.refresh_team_standings_score_targets(players)
+		active_teams, team_average = MP.UI.refresh_team_standings_score_targets(players)
 		if MP.UI.refresh_team_standings_stat_targets then
-			MP.UI.refresh_team_standings_stat_targets(players)
+			MP.UI.refresh_team_standings_stat_targets(players, active_teams, team_average)
 		end
 	elseif mode == "ffa" and MP.UI.refresh_ffa_standings_score_targets then
-		MP.UI.refresh_ffa_standings_score_targets(players)
+		local ffa_average = MP.UI.refresh_ffa_standings_score_targets(players)
 		if MP.UI.refresh_ffa_standings_stat_targets then
-			MP.UI.refresh_ffa_standings_stat_targets(players)
+			MP.UI.refresh_ffa_standings_stat_targets(players, ffa_average)
 		end
 	end
 
 	if MP.is_pvp_boss and MP.is_pvp_boss() and not (MP.is_duel_bye_blind and MP.is_duel_bye_blind()) then
 		if G.GAME and G.GAME.blind and MP.UI and MP.UI.get_pvp_score_to_beat then
-			local score_int, score_text = MP.UI.get_pvp_score_to_beat()
+			local score_int, score_text = MP.UI.get_pvp_score_to_beat(players)
 			if score_int then
 				G.GAME.blind.chips = (MP.INSANE_INT and MP.INSANE_INT.to_safe_number(score_int)) or 0
 				G.GAME.blind.chip_text = score_text or tostring(G.GAME.blind.chips)
 			end
 		end
 	end
+
+	return active_teams, team_average
 end
 
 -- Keep name/score on the normal HUD text path so button hover does not
@@ -2469,26 +2477,46 @@ function MP.UI.create_unified_player_list()
 		return
 	end
 
-	refresh_score_targets(mode)
-	set_vanilla_blind_rows_visible(false)
+	local players = MP.UI.get_sorted_players and MP.UI.get_sorted_players() or nil
+	local active_teams, team_average = refresh_score_targets(mode, players)
 
 	local player_list_runtime = MP.UI.get_player_list_runtime()
-	local signature = build_player_list_signature(mode)
-	if player_list_runtime.ui
+	local signature = build_player_list_signature(mode, players)
+	local cached_ui = player_list_runtime.ui
+	if cached_ui
+		and not cached_ui.REMOVED
+		and player_list_runtime.ui_major == hud
+		and (not cached_ui.config or not cached_ui.config.major or cached_ui.config.major == hud)
 		and player_list_runtime.ui_mode == mode
 		and player_list_runtime.ui_signature == signature
 	then
+		if BALATRO.set_current_blind_floating_icon_hidden then
+			BALATRO.set_current_blind_floating_icon_hidden(true)
+		end
+		if BALATRO.set_hud_blind_visible then
+			BALATRO.set_hud_blind_visible(true)
+		end
+		set_vanilla_blind_rows_visible(false)
 		return
 	end
 
 	clear_standings_overlay(player_list_runtime)
-	local standings_nodes = mode == "teams" and MP.UI.create_teams_standings_nodes(false)
-		or MP.UI.create_ffa_standings_nodes(false)
+	local standings_nodes = mode == "teams" and MP.UI.create_teams_standings_nodes(false, players, active_teams, team_average)
+		or MP.UI.create_ffa_standings_nodes(false, players)
 	if not (standings_nodes and #standings_nodes > 0) then
+		player_list_runtime.ui_signature = nil
+		player_list_runtime.ui_mode = nil
 		set_vanilla_blind_rows_visible(true)
 		return
 	end
 
+	if BALATRO.set_current_blind_floating_icon_hidden then
+		BALATRO.set_current_blind_floating_icon_hidden(true)
+	end
+	if BALATRO.set_hud_blind_visible then
+		BALATRO.set_hud_blind_visible(true)
+	end
+	set_vanilla_blind_rows_visible(false)
 	player_list_runtime.ui = UIBox({
 		definition = {
 			n = G.UIT.ROOT,
@@ -2508,6 +2536,7 @@ function MP.UI.create_unified_player_list()
 	end
 	player_list_runtime.ui_signature = signature
 	player_list_runtime.ui_mode = mode
+	player_list_runtime.ui_major = hud
 end
 
 function MP.UI.refresh_player_list()

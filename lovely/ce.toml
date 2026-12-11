@@ -17,7 +17,7 @@ payload = '''
         end
     end
     G.GAME.dollars = G.GAME.dollars + mod
-    if MP.LOBBY.code and to_big(mod) < to_big(0) then
+    if ((MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code) and to_big(mod) < to_big(0) then
         MP.GAME.spent_total = to_big(MP.GAME.spent_total) + (to_big(mod) * to_big(-1))
     end
 '''

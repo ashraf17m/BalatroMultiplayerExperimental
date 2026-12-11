@@ -8,7 +8,7 @@ priority = 2147483600
 target = 'game.lua'
 pattern = 'self\.jokers = CardArea'
 position = 'before'
-payload = '''if MP.LOBBY.code or (MP.SPECTATOR and MP.SPECTATOR.is_spectating) then 
+payload = '''if (MP.LOBBY and MP.LOBBY.code) or (MP.SPECTATOR and MP.SPECTATOR.is_spectating) or (MP.REPLAY and MP.REPLAY.is_playing) then 
 	MP.shared = CardArea(
 		0, CAI.consumeable_H + 0.3,
 		CAI.consumeable_W / 2,

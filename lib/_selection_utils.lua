@@ -32,6 +32,8 @@ function MP.UTILS.pool_contains_key(pool, key)
 	return false
 end
 
+--- Builds grouped and sorted selection button definitions from a content registry.
+-- Supports optional `include_entry`, `get_group_key`, and `get_group_order` hooks on `opts`.
 function MP.UTILS.build_grouped_selection_buttons_data(objects, opts)
 	local grouped_categories = {}
 	local category_order = {}
@@ -40,13 +42,22 @@ function MP.UTILS.build_grouped_selection_buttons_data(objects, opts)
 
 	for _, object in pairs(objects or {}) do
 		local selection_key = MP.UTILS.strip_selection_prefix(object.key, config.key_prefix)
-		ordered_entries[#ordered_entries + 1] = {
-			object = object,
-			selection_key = selection_key,
-			group_key = object.selection_group_key or config.default_group_key,
-			group_order = tonumber(object.selection_group_order) or 99,
-			selection_order = tonumber(object.selection_order) or 999,
-		}
+		if not config.include_entry or config.include_entry(object, selection_key) then
+			local group_key = (config.get_group_key and config.get_group_key(object, selection_key))
+				or object.selection_group_key
+				or config.default_group_key
+			local group_order = (config.get_group_order and config.get_group_order(object, selection_key, group_key))
+				or tonumber(object.selection_group_order)
+				or 99
+
+			ordered_entries[#ordered_entries + 1] = {
+				object = object,
+				selection_key = selection_key,
+				group_key = group_key,
+				group_order = group_order,
+				selection_order = tonumber(object.selection_order) or 999,
+			}
+		end
 	end
 
 	table.sort(ordered_entries, compare_selection_entries)

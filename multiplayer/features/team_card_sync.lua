@@ -227,45 +227,66 @@ local function canonical_key_less(a, b)
 	return tostring(a) < tostring(b)
 end
 
-local canonical_encode_value
-canonical_encode_value = function(value, mode)
-	local value_type = type(value)
-	if value_type == "nil" then
-		return "nil"
-	end
+local function append_canonical_scalar(value, value_type, out)
 	if value_type == "boolean" then
-		return value and "true" or "false"
+		out[#out + 1] = value and "true" or "false"
+		return true
 	end
 	if value_type == "number" then
-		return canonical_number(value)
+		out[#out + 1] = canonical_number(value)
+		return true
 	end
 	if value_type == "string" then
-		return canonical_string(value)
+		out[#out + 1] = canonical_string(value)
+		return true
+	end
+	return false
+end
+
+local canonical_encode_into
+canonical_encode_into = function(value, mode, out)
+	local value_type = type(value)
+	if value_type == "nil" then
+		out[#out + 1] = "nil"
+		return true
+	end
+	if append_canonical_scalar(value, value_type, out) then
+		return true
 	end
 	if value_type ~= "table" then
-		return nil
+		return false
 	end
 
 	local keys = {}
-	for key in pairs(value) do
-		local skip = false
-		if mode == "cs" then
-			skip = CARD_RUNTIME_SET[key] or is_never_synced_card_save_field(key)
-		elseif mode == "cs_base" then
-			skip = (key == "times_played")
-		elseif mode == "cs_ability" then
-			skip = ABILITY_RUNTIME_SET[key] or is_prefixed_local_ability_runtime_field(key)
-		end
-		if not skip then
-			keys[#keys + 1] = key
+	for key, child_value in pairs(value) do
+		local child_type = type(child_value)
+		local encodable = child_type == "boolean" or child_type == "number" or child_type == "string" or child_type == "table"
+		if encodable then
+			local skip = false
+			if mode == "cs" then
+				skip = CARD_RUNTIME_SET[key] or is_never_synced_card_save_field(key)
+			elseif mode == "cs_base" then
+				skip = (key == "times_played")
+			elseif mode == "cs_ability" then
+				skip = ABILITY_RUNTIME_SET[key] or is_prefixed_local_ability_runtime_field(key)
+			end
+			if not skip then
+				keys[#keys + 1] = key
+			end
 		end
 	end
-	table.sort(keys, canonical_key_less)
+	if #keys > 1 then
+		table.sort(keys, canonical_key_less)
+	end
 
-	local parts = {}
-	for _, key in ipairs(keys) do
+	local snap_mode = mode == "root" and value.v == TEAM_CARD_SNAPSHOT_VERSION
+	out[#out + 1] = "{"
+	for index, key in ipairs(keys) do
+		if index > 1 then
+			out[#out + 1] = ","
+		end
 		local child_mode = nil
-		if mode == "root" and key == "cs" and value.v == TEAM_CARD_SNAPSHOT_VERSION then
+		if snap_mode and key == "cs" then
 			child_mode = "cs"
 		elseif mode == "cs" then
 			if key == "base" then
@@ -274,12 +295,25 @@ canonical_encode_value = function(value, mode)
 				child_mode = "cs_ability"
 			end
 		end
-		local encoded_value = canonical_encode_value(value[key], child_mode)
-		if encoded_value ~= nil then
-			parts[#parts + 1] = type(key) .. ":" .. canonical_encode_value(key) .. "=" .. encoded_value
+		local key_type = type(key)
+		out[#out + 1] = key_type
+		out[#out + 1] = ":"
+		if not append_canonical_scalar(key, key_type, out) then
+			canonical_encode_into(key, nil, out)
 		end
+		out[#out + 1] = "="
+		canonical_encode_into(value[key], child_mode, out)
 	end
-	return "{" .. table.concat(parts, ",") .. "}"
+	out[#out + 1] = "}"
+	return true
+end
+
+local function canonical_encode_value(value, mode)
+	local out = {}
+	if not canonical_encode_into(value, mode, out) then
+		return nil
+	end
+	return table.concat(out)
 end
 
 local function strip_local_ability_runtime_state(ability)
@@ -356,15 +390,37 @@ function team_card_sync.sanitize_card_save(card, card_save)
 	return sanitized
 end
 
+local logged_sync_warnings = {}
+local logged_sync_warning_count = 0
+
+local function warn_card_sync_once(op, card, err)
+	if not sendWarnMessage then
+		return
+	end
+	local center_key = (card and card.config and (card.config.center_key or (card.config.center and card.config.center.key))) or "unknown"
+	local err_text = tostring(err)
+	local dedup_key = op .. ":" .. tostring(center_key) .. ":" .. err_text
+	if logged_sync_warnings[dedup_key] then
+		return
+	end
+	if logged_sync_warning_count < 64 then
+		logged_sync_warnings[dedup_key] = true
+		logged_sync_warning_count = logged_sync_warning_count + 1
+	end
+	sendWarnMessage(
+		"Team card sync " .. op .. " failed (" .. tostring(center_key) .. "): " .. err_text,
+		"MULTIPLAYER"
+	)
+end
+
 function team_card_sync.get_sanitized_card_save(card)
 	if not (card and type(card.save) == "function") then
 		return nil
 	end
 
-	local ok, card_save = pcall(function()
-		return card:save()
-	end)
+	local ok, card_save = pcall(card.save, card)
 	if not ok then
+		warn_card_sync_once("card:save", card, card_save)
 		return nil
 	end
 
@@ -563,9 +619,10 @@ local function ensure_card_draw_children(card, snapshot)
 	local center = (G and G.P_CENTERS and G.P_CENTERS[team_card_sync.snapshot_to_center_key(snapshot)])
 		or (G and G.P_CENTERS and G.P_CENTERS["c_base"] or nil)
 	if front and center then
-		pcall(function()
-			card:set_sprites(center, front)
-		end)
+		local ok, err = pcall(card.set_sprites, card, center, front)
+		if not ok then
+			warn_card_sync_once("card:set_sprites", card, err)
+		end
 	end
 end
 
@@ -576,9 +633,10 @@ local function apply_card_save_snapshot(card, snapshot)
 
 	local runtime = team_card_sync.capture_local_card_runtime(card)
 	ensure_card_save_load_state(card, snapshot.cs)
-	local ok = pcall(function()
-		card:load(snapshot.cs)
-	end)
+	local ok, load_err = pcall(card.load, card, snapshot.cs)
+	if not ok then
+		warn_card_sync_once("card:load", card, load_err)
+	end
 	team_card_sync.restore_local_card_runtime(card, runtime)
 
 	if not card.ability then
@@ -586,7 +644,10 @@ local function apply_card_save_snapshot(card, snapshot)
 			or (G and G.P_CENTERS and card.config and card.config.center_key and G.P_CENTERS[card.config.center_key])
 			or (G and G.P_CENTERS and G.P_CENTERS.c_base)
 		if center and type(card.set_ability) == "function" then
-			pcall(card.set_ability, card, center, true)
+			local ab_ok, ab_err = pcall(card.set_ability, card, center, true)
+			if not ab_ok then
+				warn_card_sync_once("card:set_ability", card, ab_err)
+			end
 		end
 		if not card.ability then
 			card.ability = { set = "Default", name = "Default" }
@@ -770,7 +831,6 @@ local encode_snapshot = team_card_sync.encode_snapshot
 local encode_snapshot_for_compare = team_card_sync.encode_snapshot_for_compare
 local decode_snapshot_data = team_card_sync.decode_snapshot_data
 local apply_snapshot_to_card = team_card_sync.apply_snapshot_to_card
-local get_card_snapshot = team_card_sync.get_card_snapshot
 local snapshot_to_center_key = team_card_sync.snapshot_to_center_key
 local assign_card_id = team_card_sync.assign_card_id
 local mark_card_ready_for_team_sync = team_card_sync.mark_card_ready_for_team_sync
@@ -1384,14 +1444,6 @@ end
 
 local queue_played_hand_remote_change_animation
 
-function team_card_sync.has_pending_remote_changes()
-	return pending_queue.has_changes()
-end
-
-function team_card_sync.has_startup_remote_changes()
-	return startup_queue.has_changes()
-end
-
 function team_card_sync.clear_pending_remote_changes()
 	pending_queue.clear()
 	startup_queue.clear()
@@ -1483,7 +1535,6 @@ end
 -- ============================================================================
 -- 5. Card Sync Animations (from team_card_sync_animation.lua)
 -- ============================================================================
-local get_card_by_id = team_card_sync.get_card_by_id
 
 local function is_live_card(card)
 	return card and not (card.removed or card.destroyed or card.shattered or card.dissolve)
@@ -1616,7 +1667,6 @@ team_card_sync.queue_played_hand_remote_change_animation = queue_played_hand_rem
 -- 6. Team Card Restore & Run Setup (from team_card_sync_restore.lua)
 -- ============================================================================
 local get_card_id_suffix = team_card_sync.get_card_id_suffix
-local mark_card_ready_for_team_sync = team_card_sync.mark_card_ready_for_team_sync
 local finalize_team_card_setup = team_card_sync.finalize_team_card_setup
 local assign_initial_team_card_ids = team_card_sync.assign_initial_team_card_ids
 
@@ -1743,6 +1793,22 @@ function team_card_sync.ensure_team_card_ids_for_existing_run()
 	end
 
 	finalize_team_card_setup(next_card_id)
+end
+
+function team_card_sync.refresh_restored_caches()
+	if MP.MATCH_LIFECYCLE and MP.MATCH_LIFECYCLE.resume_team_card_sync then
+		MP.MATCH_LIFECYCLE.resume_team_card_sync()
+	end
+	if team_card_sync.clear_removed_card_ids then
+		team_card_sync.clear_removed_card_ids()
+	end
+	card_by_id_cache = setmetatable({}, { __mode = "v" })
+	for _, card in ipairs(get_playing_cards_or_empty()) do
+		if card and is_valid_card_id(card.mp_card_id) then
+			mark_card_ready_for_team_sync(card)
+		end
+	end
+	finalize_team_card_setup(G and G.GAME and G.GAME.mp_card_next_id)
 end
 
 function team_card_sync.setup(preserve_existing_ids)

@@ -16,6 +16,9 @@ local function refresh_live_team_score()
 	if not (MP.LOBBY and MP.LOBBY.code and MP.LOBBY.match_in_progress) then
 		return
 	end
+	if MP.uses_shared_sync_group and not MP.uses_shared_sync_group() then
+		return
+	end
 	local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or nil
 	if teams_domain and teams_domain.refresh_live_score then
 		teams_domain.refresh_live_score()

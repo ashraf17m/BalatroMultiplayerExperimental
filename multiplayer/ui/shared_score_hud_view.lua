@@ -1,12 +1,7 @@
 local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 local score_shared = MP.UI and MP.UI.PLAYERS_HUD_SHARED or {}
-local parse_score_int = score_shared.parse_score_int
 local match_domain = MP.DOMAIN and MP.DOMAIN.MATCH or {}
 local teams_domain = MP.DOMAIN and MP.DOMAIN.TEAMS or {}
-
-local function get_team_local_score_text()
-	return teams_domain.get_local_score_text and teams_domain.get_local_score_text() or nil
-end
 
 local function uses_cooperative_shared_score()
 	return (teams_domain.is_cooperative_blind and teams_domain.is_cooperative_blind())
@@ -14,27 +9,10 @@ local function uses_cooperative_shared_score()
 end
 
 local function get_cooperative_shared_display_score()
-	local local_score_text = get_team_local_score_text()
-		or (MP.GAME and MP.GAME.score_text)
-		or "0"
-	local total_score = parse_score_int(local_score_text)
-	local global_coop = MP.is_coop_blind and MP.is_coop_blind()
-	local self_team_id = MP.get_self_team_id and MP.get_self_team_id() or nil
-
-	if not MP.GAME or not MP.GAME.enemies then
-		return total_score
+	if teams_domain.get_cooperative_blind_score then
+		return teams_domain.get_cooperative_blind_score() or MP.INSANE_INT.empty()
 	end
-
-	for _, enemy in pairs(MP.GAME.enemies) do
-		if enemy and enemy.in_match ~= false and (global_coop or (self_team_id and enemy.team == self_team_id)) then
-			total_score = MP.INSANE_INT.add(
-				total_score,
-				enemy.synced_score or enemy.score or MP.INSANE_INT.empty()
-			)
-		end
-	end
-
-	return total_score
+	return MP.INSANE_INT.empty()
 end
 
 local function are_scores_equal(a, b)
@@ -156,10 +134,14 @@ end
 
 local function get_enemy_location_display()
 	local enemy = MP.GAME and MP.GAME.enemy or {}
-	if MP.SPECTATOR and MP.SPECTATOR.is_spectating and MP.SPECTATOR.target_player_id and MP.GAME then
+	local is_replay = MP.REPLAY and MP.REPLAY.is_playing
+	local viewer_id = (is_replay and MP.REPLAY.viewpoint_player_id)
+		or (MP.SPECTATOR and MP.SPECTATOR.is_spectating and MP.SPECTATOR.target_player_id)
+		or nil
+	if MP.SPECTATOR and MP.SPECTATOR.is_spectating and viewer_id and MP.GAME then
 		local nemesis_id
 		for _, player in ipairs((MP.LOBBY and MP.LOBBY.players) or {}) do
-			if player.id == MP.SPECTATOR.target_player_id then
+			if player.id == viewer_id then
 				nemesis_id = player.nemesis_player_id
 				break
 			end
@@ -272,7 +254,7 @@ local function create_enemy_location_row()
 									text = tostring(text),
 									scale = 0.35,
 									colour = G.C.WHITE,
-									id = "chip_UI_count",
+									id = "mp_participant_location_value",
 									shadow = true,
 									maxw = 2.5,
 								},
@@ -482,7 +464,10 @@ local function create_shared_score_row()
 end
 
 local function update_enemy_location_text_node(text)
-	local text_node = BALATRO.get_hud_element_by_id and BALATRO.get_hud_element_by_id("chip_UI_count") or nil
+	local text_node = BALATRO.get_hud_element_by_id
+		and (BALATRO.get_hud_element_by_id("mp_participant_location_value")
+			or BALATRO.get_hud_element_by_id("chip_UI_count"))
+		or nil
 	if not (text_node and text_node.config) then
 		return false
 	end
@@ -550,19 +535,18 @@ local function recalc_row_dollars_chips_layout()
 end
 
 function MP.UI.show_enemy_location()
-	-- A delayed location update must not replace the score after a blind has
-	-- already started. Balatro's state is authoritative; location is only the
-	-- fallback for snapshots captured before a state was available.
-	local states = G and G.STATES
-	local state = G and G.STATE
-	local scoring = states and (
-		state == states.SELECTING_HAND
-		or state == states.HAND_PLAYED
-		or state == states.DRAW_TO_HAND
-		or state == states.PLAY_TAROT
-	)
+	-- One contract-driven phase policy for live play, replay, and spectating:
+	-- the projection maps the engine phase to a row policy, and this function
+	-- only renders it. Balatro's state is authoritative; the location string is
+	-- only a fallback for snapshots captured before a state was available.
+	local projection = MP.HUD_PROJECTION
+	local row = projection and projection.row and projection.row() or nil
+	if row == "score" or row == "hidden" then
+		MP.UI.hide_enemy_location()
+		return
+	end
 	local location = tostring((MP.GAME and MP.GAME.location) or "")
-	if scoring or location == "loc_playing" or location:match("^loc_playing%-") then
+	if location == "loc_playing" or location:match("^loc_playing%-") then
 		MP.UI.hide_enemy_location()
 		return
 	end
@@ -607,7 +591,9 @@ function MP.UI.refresh_shared_score_ui()
 		display_score._mp_score_ease_target = MP.INSANE_INT.to_safe_number(target_score)
 		MP.INSANE_INT.ease_display_score(display_score, target_score, { delay = 0.5 })
 
-		local chip_UI = BALATRO.get_hud_element_by_id and BALATRO.get_hud_element_by_id("chip_UI_count")
+		local chip_UI = BALATRO.get_hud_element_by_id
+			and (BALATRO.get_hud_element_by_id("mp_round_score_value")
+				or BALATRO.get_hud_element_by_id("chip_UI_count"))
 		if chip_UI and chip_UI.juice_up then
 			chip_UI:juice_up(0.3, 0.3)
 		end

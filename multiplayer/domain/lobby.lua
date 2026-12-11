@@ -131,7 +131,6 @@ local function build_initial_setup_state()
 		browser_pending = false,
 		pending_join_request = nil,
 		pending_join_requests = {},
-		fetched_weekly = nil,
 		ruleset_preview = false,
 		gamemode_preview = false,
 	}
@@ -320,7 +319,7 @@ local function normalize_join_request_timer(request)
 	end
 
 	local expires_in_ms = tonumber(request.expiresInMs or request.expires_in_ms)
-	if expires_in_ms and expires_in_ms == expires_in_ms and expires_in_ms >= 0 then
+	if MP.UTILS.is_finite_number(expires_in_ms) and expires_in_ms >= 0 then
 		request.local_expires_at = get_real_time() + (expires_in_ms / 1000)
 	elseif request.expiresAt or request.expires_at then
 		local expires_at_seconds = (tonumber(request.expiresAt or request.expires_at) or 0) / 1000
@@ -405,10 +404,6 @@ function LOBBY_DOMAIN.get_pending_join_requests(state)
 	state = state or LOBBY_DOMAIN.ensure_state()
 	local setup = LOBBY_DOMAIN.ensure_setup_state(state)
 	return type(setup.pending_join_requests) == "table" and setup.pending_join_requests or {}
-end
-
-function LOBBY_DOMAIN.set_setup_fetched_weekly(fetched_weekly, state)
-	return LOBBY_DOMAIN.set_setup_field("fetched_weekly", fetched_weekly, state)
 end
 
 function LOBBY_DOMAIN.set_setup_ruleset_preview(is_preview, state)
@@ -510,7 +505,6 @@ local function build_default_config(persist_ruleset_and_gamemode, lobby_type, st
 
 	config.ruleset = persist_ruleset_and_gamemode and current_config.ruleset or default_ruleset
 	config.gamemode = persist_ruleset_and_gamemode and current_config.gamemode or default_gamemode
-	config.weekly = nil
 	return config
 end
 
@@ -672,6 +666,9 @@ function LOBBY_DOMAIN.apply_option_update(options, state)
 		config[option_key] = option_value
 		if option_key == "modifier_layers" and MP.modifiers_parse then
 			MP.modifiers_parse(option_value or "")
+			if MP.LoadReworks and config.ruleset then
+				MP.LoadReworks(config.ruleset)
+			end
 			config.all_boss_blinds = MP.has_modifier and MP.has_modifier("all_bosses") or false
 			config.all_boss_normal_scaling = MP.has_modifier and MP.has_modifier("all_boss_normal_scaling") or false
 			config.all_boss_normal_rewards = MP.has_modifier and MP.has_modifier("all_boss_normal_rewards") or false

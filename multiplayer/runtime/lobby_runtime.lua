@@ -47,7 +47,7 @@ local function parse_lobby_hash(hash)
 			config.preview = val == "true"
 		elseif key == "unlocked" then
 			config.unlocked = val == "true"
-		elseif key ~= "serversideConnectionID" and key == nil then
+		elseif key == nil then
 			table.insert(mod_entries, part)
 		end
 	end
@@ -521,14 +521,15 @@ function lobby_message_runtime.handle_lobby_nemesis_assignments(assignments)
 end
 
 function lobby_message_runtime.handle_lobby_options(message)
-	local lobby_session = load_required_service(
-		"multiplayer/runtime/session_runtime.lua",
-		"apply_lobby_options",
-		"Multiplayer lobby session runtime service is missing.",
-		function()
-			return MP.LOBBY_SESSION
-		end
-	)
+	local lobby_session = (MP.LOBBY_SESSION and MP.LOBBY_SESSION.apply_lobby_options and MP.LOBBY_SESSION)
+		or load_required_service(
+			"multiplayer/runtime/session_runtime.lua",
+			"apply_lobby_options",
+			"Multiplayer lobby session runtime service is missing.",
+			function()
+				return MP.LOBBY_SESSION
+			end
+		)
 	if not (lobby_session and lobby_session.apply_lobby_options) then
 		return
 	end

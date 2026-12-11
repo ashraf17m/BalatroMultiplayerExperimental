@@ -40,7 +40,6 @@ MP.LOBBY = MP.LOBBY or {
 		temp_seed = "",
 		creation_ruleset = "",
 		creation_gamemode = "",
-		fetched_weekly = nil,
 		ruleset_preview = false,
 		gamemode_preview = false,
 	},

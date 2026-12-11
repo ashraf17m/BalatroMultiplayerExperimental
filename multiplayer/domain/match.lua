@@ -28,6 +28,26 @@ function INTERNAL.restore_insane_int(value)
 	return value
 end
 
+function INTERNAL.restore_optional_target_chips(value)
+	if value == nil then
+		return nil
+	end
+	local numeric = tonumber(value)
+	if numeric ~= nil then
+		if numeric ~= numeric or numeric == math.huge or numeric == -math.huge then
+			return nil
+		end
+		return numeric
+	end
+	if type(to_big) == "function" then
+		local ok, big_value = pcall(to_big, tostring(value))
+		if ok and big_value ~= nil then
+			return big_value
+		end
+	end
+	return nil
+end
+
 function INTERNAL.normalize_ready_location(location)
 	location = tostring(location or "loc_selecting")
 	if location == "loc_ready" or location == "loc_ready_teams" then
@@ -80,7 +100,7 @@ local function build_initial_round_state(starting_lives)
 		skip_ready_blind_row = nil,
 		pvp_reached = false,
 		pvp_reached_first = false,
-		ante_key = tostring(math.random()),
+		ante_key = "k:0",
 		antes_keyed = {},
 		prevent_eval = false,
 		round_failed = false,
@@ -482,7 +502,9 @@ function MATCH_DOMAIN.apply_enemy_info(enemy_info, self_player_id, state)
 	enemy.skips = skips or enemy.skips
 	enemy.lives = lives or enemy.lives
 	enemy.synced_score = score
-	enemy.score_text = score_value
+	-- Display text: overflow reads as vanilla's "naneinf", not the raw wire
+	-- sentinel. "naneinf" parses back to the sentinel on both client and server.
+	enemy.score_text = (MP.INSANE_INT.is_overflow(score) and "naneinf") or score_value
 	enemy.team_lives = shared_team_lives or lives or enemy.team_lives
 	apply_enemy_presence(enemy, team, ENEMY_IN_MATCH, ENEMY_CONNECTED)
 
@@ -522,8 +544,8 @@ end
 -- 3. Match Mutations, Timers & Progressions
 -- ============================================================================
 local function normalize_integer(value)
-	local numeric_value = tonumber(value) or tonumber(tostring(value)) or 0
-	if numeric_value ~= numeric_value or numeric_value == math.huge or numeric_value == -math.huge then
+	local numeric_value = tonumber(value) or tonumber(tostring(value))
+	if not MP.UTILS.is_finite_number(numeric_value) then
 		numeric_value = 0
 	end
 	return math.modf(numeric_value)
@@ -791,7 +813,9 @@ function MATCH_DOMAIN.apply_local_hand_score(score_text, score, hands_left, stat
 	state = state or MATCH_DOMAIN.ensure_state()
 	state.score_display = state.score_display or INTERNAL.restore_insane_int(state.score_text)
 	state.force_zero_round_score = false
-	state.score_text = score_text
+	-- Display text: overflow reads as vanilla's "naneinf", not the raw wire
+	-- sentinel. "naneinf" parses back to the sentinel on both client and server.
+	state.score_text = (score and MP.INSANE_INT.is_overflow(score) and "naneinf") or score_text
 	if hands_left ~= nil then
 		state.hands = normalize_nonnegative_integer(hands_left)
 	end
@@ -844,7 +868,8 @@ function MATCH_DOMAIN.prepare_blind_selection(state)
 	state.wait_for_enemys_furthest_blind = false
 	state.highest_score = MP.INSANE_INT.empty()
 	state.score_display = MP.INSANE_INT.empty()
-	state.ante_key = tostring(math.random())
+	local seq = tonumber(type(state.ante_key) == "string" and state.ante_key:match("^k:(%d+)$")) or 0
+	state.ante_key = "k:" .. tostring(seq + 1)
 	return state
 end
 
@@ -1010,6 +1035,17 @@ function MATCH_DOMAIN.apply_saved_state(saved_state, state)
 	state.timer_skip_count_for_ante = tonumber(saved_state.timer_skip_count_for_ante) or 0
 	state.timer_runtime_active = false
 	state.timer_runtime_generation = tonumber(saved_state.timer_runtime_generation) or 0
+	state.nemesis_timer_started = not not saved_state.nemesis_timer_started
+	state.timer_consumed = not not saved_state.timer_consumed
+	state.duel_blind_role = type(saved_state.duel_blind_role) == "string" and saved_state.duel_blind_role ~= "" and saved_state.duel_blind_role or nil
+	state.coop_blind_target_chips = INTERNAL.restore_optional_target_chips(saved_state.coop_blind_target_chips)
+	state.coop_blind_server_target_chips = INTERNAL.restore_optional_target_chips(saved_state.coop_blind_server_target_chips)
+	state.end_coop_blind = not not saved_state.end_coop_blind
+	state.end_coop_lost = not not saved_state.end_coop_lost
+	state.coop_deck_out_waiting = not not saved_state.coop_deck_out_waiting
+	state.coop_deck_out_resolved = not not saved_state.coop_deck_out_resolved
+	state.pvp_reached = not not saved_state.pvp_reached
+	state.pvp_reached_first = not not saved_state.pvp_reached_first
 	state.wait_for_enemys_furthest_blind = not not saved_state.wait_for_enemys_furthest_blind
 	state.disable_live_and_timer_hud = not not saved_state.disable_live_and_timer_hud
 	state.pincher_index = tonumber(saved_state.pincher_index) or state.pincher_index
@@ -1026,66 +1062,17 @@ function MATCH_DOMAIN.apply_saved_state(saved_state, state)
 	return state
 end
 
--- Replay checkpoints need the same authoritative multiplayer state as a
--- reconnect, including every participant who contributes to a shared score.
-local REPLAY_NUMBER_FIELDS = {
-	"lives", "team_lives", "loaded_ante", "comeback_bonus", "furthest_blind",
-	"timer", "timer_skip_count_for_ante", "timer_runtime_generation",
-	"spent_total", "spent_before_shop", "pincher_index", "asteroids", "pizza_discards",
-}
-local REPLAY_BOOLEAN_FIELDS = {
-	"processed_round_done", "loading_blinds", "force_zero_round_score",
-	"comeback_bonus_given", "comeback_eval_pending", "end_pvp", "end_coop_blind",
-	"end_coop_lost", "duel_bye_waiting", "prevent_eval", "round_failed",
-	"round_ended", "round_loss_processed", "duplicate_end", "coop_deck_out_waiting",
-	"coop_deck_out_resolved", "timer_started", "nemesis_timer_started", "timer_consumed",
-	"timer_locked_for_ante", "wait_for_enemys_furthest_blind", "disable_live_and_timer_hud",
-	"pincher_unlock", "pvp_reached", "pvp_reached_first", "won",
-}
-local REPLAY_TEXT_FIELDS = {
-	"location", "score_text", "ante_key", "real_money", "misprint_display",
-	"ready_blind_kind", "skip_ready_blind_row", "duel_blind_role", "end_game_result",
-	"coop_blind_target_chips", "coop_blind_server_target_chips",
-}
-
-local function replay_int(value)
-	if MP.INSANE_INT and MP.INSANE_INT.to_string then
-		return MP.INSANE_INT.to_string(value or MP.INSANE_INT.empty())
-	end
-	return tostring(value or "0")
-end
-
-function MATCH_DOMAIN.capture_replay_state()
-	local state = MATCH_DOMAIN.ensure_state()
-	local saved = { enemies = {}, antes_keyed = INTERNAL.copy_table_shallow(state.antes_keyed) }
-	for _, key in ipairs(REPLAY_NUMBER_FIELDS) do
-		saved[key] = tonumber(state[key])
-	end
-	for _, key in ipairs(REPLAY_BOOLEAN_FIELDS) do
-		saved[key] = not not state[key]
-	end
-	for _, key in ipairs(REPLAY_TEXT_FIELDS) do
-		if state[key] ~= nil then saved[key] = tostring(state[key]) end
-	end
-	saved.highest_score = replay_int(state.highest_score)
-	for player_id, enemy in pairs(state.enemies or {}) do
-		saved.enemies[tostring(player_id)] = {
-			username = enemy.username, score = replay_int(enemy.score),
-			synced_score = replay_int(enemy.synced_score or enemy.score),
-			score_text = tostring(enemy.score_text or "0"), hands = tonumber(enemy.hands),
-			location = enemy.location, raw_location = enemy.raw_location,
-			is_disconnected = not not enemy.is_disconnected, skips = tonumber(enemy.skips),
-			lives = tonumber(enemy.lives), team_lives = tonumber(enemy.team_lives),
-			sells = tonumber(enemy.sells), sells_per_ante = INTERNAL.copy_table_shallow(enemy.sells_per_ante),
-			spent_in_shop = INTERNAL.copy_sequence(enemy.spent_in_shop),
-			highest_score = replay_int(enemy.highest_score or enemy.score),
-			team = enemy.team, in_match = enemy.in_match ~= false,
+function MATCH_DOMAIN.capture_replay_lobby()
+	if MP.RECORDER and MP.RECORDER.kind == "singleplayer" then
+		return {
+			viewpoint_player_id = nil,
+			lobby_type = nil,
+			config = {},
+			players = {},
+			is_host = false,
+			match_in_progress = false,
 		}
 	end
-	return saved
-end
-
-function MATCH_DOMAIN.capture_replay_lobby()
 	local lobby = MP.LOBBY or {}
 	local players = {}
 	for _, player in ipairs(lobby.players or {}) do
@@ -1105,27 +1092,20 @@ end
 
 function MATCH_DOMAIN.apply_replay_lobby(saved)
 	if not (MP.LOBBY and type(saved) == "table") then return false end
+	if MP.is_singleplayer_replay and MP.is_singleplayer_replay() then
+		MP.LOBBY.lobby_type = nil
+		MP.LOBBY.config = {}
+		MP.LOBBY.players = {}
+		MP.LOBBY.is_host = false
+		MP.LOBBY.match_in_progress = false
+		return true
+	end
 	MP.LOBBY.lobby_type = saved.lobby_type or MP.LOBBY.lobby_type
 	if type(saved.config) == "table" then MP.LOBBY.config = INTERNAL.copy_table_shallow(saved.config) end
 	if type(saved.players) == "table" then MP.LOBBY.players = INTERNAL.copy_sequence(saved.players) end
 	MP.LOBBY.is_host = not not saved.is_host
 	MP.LOBBY.match_in_progress = saved.match_in_progress ~= false
 	return true
-end
-
-function MATCH_DOMAIN.apply_replay_state(saved)
-	if type(saved) ~= "table" then return false end
-	local state = MATCH_DOMAIN.apply_saved_state(saved)
-	for _, key in ipairs(REPLAY_BOOLEAN_FIELDS) do state[key] = not not saved[key] end
-	for _, key in ipairs(REPLAY_TEXT_FIELDS) do
-		if saved[key] ~= nil then state[key] = saved[key] end
-	end
-	state.timer_server_sync = nil
-	state.timer_runtime_active = false
-	state.live_team_local_score_cache = nil
-	state.coop_display_score = nil
-	MATCH_DOMAIN.stop_timer_runtime(state)
-	return state
 end
 
 return MATCH_DOMAIN

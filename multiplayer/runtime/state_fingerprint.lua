@@ -25,8 +25,12 @@ local function encode_string(value)
 end
 
 local function encode_number(value)
-	if value ~= value or value == math.huge or value == -math.huge then
-		error("Non-finite numbers cannot be fingerprinted", 0)
+	if value ~= value then
+		return "@nan"
+	elseif value == math.huge then
+		return "@inf"
+	elseif value == -math.huge then
+		return "@-inf"
 	end
 	local encoded = string.format("%.17g", value)
 	return encoded == "-0" and "0" or encoded

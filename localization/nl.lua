@@ -74,16 +74,6 @@ return {
 					"{C:inactive}zal {C:mult}+#3#{C:inactive} Multi zijn)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Magneet",
-				text = {
-					"Na {C:attention}#1#{} ronde,",
-					"verkoop deze kaart om je {X:purple,C:white}Aartsvijands{}",
-					"{C:attention}Joker{} met hoogste verkoopwaarde",
-					"te {C:attention}kopiëren{}",
-					"{C:inactive}(Momenteel {C:attention}#2#{C:inactive}/#3# rondes)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Pizza",
 				text = {
@@ -270,8 +260,6 @@ return {
 			k_standard_description = "De standaard regels, inclusief Multiplayer kaarten en veranderingen aan Balatro zelf om beter te passen binnen Multiplayer.",
 			k_vanilla = "Vanilla",
 			k_vanilla_description = "De vanilla regels, geen Multiplayer kaarten, geen veranderingen aan Balatro zelf.",
-			k_weekly = "Wekelijks",
-			k_weekly_description = "Speciale regels die wekelijks of om de week veranderen. Je moet zelf maar uitzoeken wat het deze week doet! Momenteel: ",
 			k_tournament = "Tournament",
 			k_tournament_description = "De tournament regels, dit doet hetzelfde als de standaard regels maar de instellingen kunnen niet worden gewijzigd.",
 			k_badlatro = "Badlatro",

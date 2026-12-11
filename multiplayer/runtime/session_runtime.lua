@@ -299,12 +299,7 @@ function connection_identity.sync_blind_target_scale(scale)
 	end
 
 	local numeric_scale = tonumber(scale)
-	if
-		not numeric_scale
-		or numeric_scale ~= numeric_scale
-		or numeric_scale == math.huge
-		or numeric_scale == -math.huge
-	then
+	if not MP.UTILS.is_finite_number(numeric_scale) then
 		return nil
 	end
 

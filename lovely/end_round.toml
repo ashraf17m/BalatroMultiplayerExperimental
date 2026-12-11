@@ -136,7 +136,7 @@ if G.GAME.round_resets.temp_handsize then G.hand:change_size(-G.GAME.round_reset
 '''
 position = 'before'
 payload = '''
-if MP.LOBBY.code then
+if (MP.in_match_context and MP.in_match_context()) or MP.LOBBY.code then
 	MP.GAME.furthest_blind = (temp_furthest_blind > MP.GAME.furthest_blind) and temp_furthest_blind or MP.GAME.furthest_blind
 	MP.ACTIONS.set_furthest_blind(MP.GAME.furthest_blind)
 

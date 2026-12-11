@@ -18,11 +18,14 @@ local function get_target_index(alive_players, target_id)
 end
 
 local function bring_to_front(uibox)
-	if not (G and G.I and G.I.UIBOX and uibox) then return end
-	for i, box in ipairs(G.I.UIBOX) do
-		if box == uibox then
-			table.remove(G.I.UIBOX, i)
-			table.insert(G.I.UIBOX, uibox)
+	local ui_boxes = G and G.I and G.I.UIBOX or nil
+	if not (ui_boxes and uibox) then return end
+	local count = #ui_boxes
+	if count == 0 or ui_boxes[count] == uibox then return end
+	for i = count - 1, 1, -1 do
+		if ui_boxes[i] == uibox then
+			table.remove(ui_boxes, i)
+			ui_boxes[count] = uibox
 			break
 		end
 	end
@@ -230,7 +233,7 @@ local function disable_node_input(node)
 	else
 		for _, state_name in ipairs(INTERACTABLE_STATES) do
 			local state = node.states[state_name]
-			if state then
+			if state and state.can then
 				state.can = false
 			end
 		end
@@ -279,16 +282,78 @@ local function restrict_hud_buttons(node)
 	end
 end
 
+local function is_spectator_or_replay_input_blocked()
+	return not (G and G.OVERLAY_MENU)
+		and MP ~= nil
+		and ((MP.SPECTATOR and MP.SPECTATOR.is_spectating) or (MP.REPLAY and MP.REPLAY.is_playing))
+end
+
+local function ensure_third_party_spectator_guards()
+	if Handy and not Handy._mp_spectator_guarded then
+		Handy._mp_spectator_guarded = true
+		if Handy.controller and type(Handy.controller.should_prevent) == "function" then
+			local orig_should_prevent = Handy.controller.should_prevent
+			Handy.controller.should_prevent = function(...)
+				if is_spectator_or_replay_input_blocked() then
+					return true
+				end
+				return orig_should_prevent(...)
+			end
+		end
+		if type(Handy.is_in_run) == "function" then
+			local orig_is_in_run = Handy.is_in_run
+			Handy.is_in_run = function(...)
+				if is_spectator_or_replay_input_blocked() then
+					return false
+				end
+				return orig_is_in_run(...)
+			end
+		end
+	end
+
+	local dp_core = package and package.loaded and package.loaded["debugplus.core"]
+	if dp_core and not dp_core._mp_spectator_guarded then
+		dp_core._mp_spectator_guarded = true
+		for _, fn_name in ipairs({ "handleKeys", "handleSpawn" }) do
+			local orig_fn = dp_core[fn_name]
+			if type(orig_fn) == "function" then
+				dp_core[fn_name] = function(...)
+					if is_spectator_or_replay_input_blocked() then
+						return
+					end
+					return orig_fn(...)
+				end
+			end
+		end
+	end
+end
+
+local function restore_bar_interactable_states(bar)
+	if not (bar and bar.states) then
+		return
+	end
+	for _, state_name in ipairs(INTERACTABLE_STATES) do
+		local state = bar.states[state_name]
+		if state and not state.can then
+			state.can = true
+		end
+	end
+end
+
 local function isolate_spectator_input()
+	ensure_third_party_spectator_guards()
 	if not G or G.OVERLAY_MENU then
 		return
 	end
 	if G.I and G.I.UIBOX then
+		local dbg_overlay = MP and MP.TESTING and MP.TESTING.SPECTATOR_DEBUGGER and MP.TESTING.SPECTATOR_DEBUGGER.overlay_node or nil
 		for _, box in ipairs(G.I.UIBOX) do
 			if
 				box ~= G.mp_spectator_bar
 				and box ~= G.mp_spectator_bar_arrows
 				and box ~= G.mp_replay_bar
+				and box ~= G.mp_replay_bake_overlay
+				and box ~= dbg_overlay
 				and box ~= G.HUD
 				and not is_deck_inspect_ui(box)
 			then
@@ -303,16 +368,11 @@ local function isolate_spectator_input()
 			end
 		end
 	end
-	for _, bar in ipairs({ G.mp_spectator_bar, G.mp_spectator_bar_arrows, G.mp_replay_bar, debugger_overlay, G.HUD }) do
-		if bar and bar.states then
-			for _, state_name in ipairs(INTERACTABLE_STATES) do
-				local state = bar.states[state_name]
-				if state then
-					state.can = true
-				end
-			end
-		end
-	end
+	restore_bar_interactable_states(G.mp_spectator_bar)
+	restore_bar_interactable_states(G.mp_spectator_bar_arrows)
+	restore_bar_interactable_states(G.mp_replay_bar)
+	restore_bar_interactable_states(G.mp_replay_bake_overlay)
+	restore_bar_interactable_states(G.HUD)
 	if G.HUD and G.HUD.UIRoot then
 		restrict_hud_buttons(G.HUD.UIRoot)
 	end
@@ -348,8 +408,11 @@ if MP.GAME_UPDATE_CYCLE and MP.GAME_UPDATE_CYCLE.register_after then
 					MP.SPECTATOR.ensure_target_valid()
 				end
 			end
-			if MP.SPECTATOR.drain_pending_replay_actions then
-				MP.SPECTATOR.drain_pending_replay_actions()
+			if MP.CANONICAL_STATE and MP.CANONICAL_STATE.flush_deferred_areas then
+				MP.CANONICAL_STATE.flush_deferred_areas()
+			end
+			if MP.REPLAY_EXECUTOR then
+				MP.REPLAY_EXECUTOR.drain()
 			end
 			if MP.SPECTATOR.ensure_post_pack_ui then
 				MP.SPECTATOR.ensure_post_pack_ui()

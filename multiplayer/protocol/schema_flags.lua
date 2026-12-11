@@ -1,90 +1,35 @@
-local SCHEMA_DEFINITIONS = {
+local SCHEMA_IDS = {
 	system = {
-		hello = {
-			id = "system.hello.v2",
-			flags = { replay = "never", persistence = "none" },
-		},
-		hello_ack = {
-			id = "system.helloAck.v2",
-			flags = { replay = "never", persistence = "session" },
-		},
+		hello = "system.hello.v2",
+		hello_ack = "system.helloAck.v2",
 	},
 	lobby = {
-		intent = {
-			id = "lobby.intent.v2",
-			flags = { replay = "never", persistence = "none" },
-		},
-		snapshot = {
-			id = "lobby.snapshot.v2",
-			flags = { replay = "snapshot", persistence = "session" },
-		},
+		intent = "lobby.intent.v2",
+		snapshot = "lobby.snapshot.v2",
 	},
 	match = {
-		intent = {
-			id = "match.intent.v2",
-			flags = { replay = "never", persistence = "none" },
-		},
-		state = {
-			id = "match.state.v2",
-			flags = { replay = "state", persistence = "resume" },
-		},
+		intent = "match.intent.v2",
+		state = "match.state.v2",
 	},
 	team = {
-		state = {
-			id = "team.state.v2",
-			flags = { replay = "state", persistence = "resume" },
-		},
+		state = "team.state.v2",
 	},
 	sync = {
-		state = {
-			id = "sync.state.v2",
-			flags = { replay = "state", persistence = "resume" },
-		},
+		state = "sync.state.v2",
 	},
 	endgame = {
-		state = {
-			id = "endgame.state.v2",
-			flags = { replay = "snapshot", persistence = "endgame" },
-		},
+		state = "endgame.state.v2",
 	},
 	feature = {
-		event = {
-			id = "feature.event.v2",
-			flags = { replay = "event", persistence = "none" },
-		},
+		event = "feature.event.v2",
 	},
 	coopSave = {
-		intent = {
-			id = "coopSave.intent.v2",
-			flags = { replay = "never", persistence = "none" },
-		},
-		state = {
-			id = "coopSave.state.v2",
-			flags = { replay = "state", persistence = "durable" },
-		},
+		intent = "coopSave.intent.v2",
+		state = "coopSave.state.v2",
 	},
 }
 
-local message_schemas = {}
-local schema_flags = {}
-
-for family, actions in pairs(SCHEMA_DEFINITIONS) do
-	local family_schemas = {}
-	for action, definition in pairs(actions) do
-		family_schemas[action] = definition.id
-		schema_flags[definition.id] = definition.flags
-	end
-
-	message_schemas[family] = family_schemas
-end
-
 function MP.PROTOCOL.get_schema_id(family, action)
-	local family_key = tostring(family or "")
-	local action_key = tostring(action or "")
-	local family_schemas = message_schemas[family_key]
-	return family_schemas and family_schemas[action_key] or nil
-end
-
-function MP.PROTOCOL.get_schema_flags(schema_id)
-	return schema_flags[tostring(schema_id or "")]
+	local family_schemas = SCHEMA_IDS[tostring(family or "")]
+	return family_schemas and family_schemas[tostring(action or "")] or nil
 end

@@ -12,6 +12,11 @@ SMODS.Back({
 MP.GRADIENT = MP.GRADIENT or {}
 local Gradient = MP.GRADIENT
 
+local function error_with_traceback(err)
+	local bt = MP and MP.UTILS and MP.UTILS.build_traceback
+	return bt and bt(err) or tostring(err)
+end
+
 local function gradient_active()
 	return G and G.GAME and G.GAME.modifiers and G.GAME.modifiers.mp_gradient
 end
@@ -79,19 +84,30 @@ function Gradient.ranks(card, options)
 	return ranks
 end
 
+local function matches_normalized_rank(card, rank, gradient_only, active)
+	local card_rank = Gradient.real_rank(card)
+	if not card_rank then
+		return false
+	end
+
+	if not active then
+		return card_rank == rank
+	end
+
+	if not gradient_only and card_rank == rank then
+		return true
+	end
+
+	return shift_rank(card_rank, -1) == rank or shift_rank(card_rank, 1) == rank
+end
+
 function Gradient.matches_rank(card, rank, options)
 	rank = normal_rank(rank)
 	if not rank then
 		return false
 	end
 
-	for _, candidate in ipairs(Gradient.ranks(card, options)) do
-		if candidate == rank then
-			return true
-		end
-	end
-
-	return false
+	return matches_normalized_rank(card, rank, options and options.gradient_only, gradient_active())
 end
 
 function Gradient.matches_any_rank(card, ranks, options)
@@ -104,6 +120,8 @@ function Gradient.matches_any_rank(card, ranks, options)
 	return false
 end
 
+local FACE_RANKS = { 11, 12, 13 }
+
 function Gradient.is_face(card, from_boss, options)
 	if card and card.debuff and not from_boss then
 		return false
@@ -111,13 +129,19 @@ function Gradient.is_face(card, from_boss, options)
 	if next(find_joker("Pareidolia")) then
 		return true
 	end
-	return Gradient.matches_any_rank(card, { 11, 12, 13 }, options)
+	return Gradient.matches_any_rank(card, FACE_RANKS, options)
 end
 
 function Gradient.count_rank(cards, rank)
+	rank = normal_rank(rank)
+	if not rank or not cards then
+		return 0
+	end
+
+	local active = gradient_active()
 	local count = 0
-	for _, card in pairs(cards or {}) do
-		if Gradient.matches_rank(card, rank) then
+	for _, card in pairs(cards) do
+		if matches_normalized_rank(card, rank, false, active) then
 			count = count + 1
 		end
 	end
@@ -126,6 +150,8 @@ end
 
 Gradient.virtual_ranks = Gradient.virtual_ranks or {}
 Gradient.generic_rank_depth = Gradient.generic_rank_depth or 0
+
+local unpack_values = table.unpack or unpack
 
 local function pack_result(...)
 	return { n = select("#", ...), ... }
@@ -145,10 +171,7 @@ local function track_side_effects(func)
 	end
 
 	local ok, result = xpcall(func, function(err)
-		if build_traceback then
-			return build_traceback(err)
-		end
-		return tostring(err)
+		return error_with_traceback(err)
 	end)
 
 	if type(original_add_event) == "function" then
@@ -163,29 +186,14 @@ local function track_side_effects(func)
 	return result, added_events > 0 or dollars_changed
 end
 
-local function set_results(ctx, result)
-	ctx.results = result or { n = 0 }
-end
-
-local function get_hook_original(method_name)
-	local hook_state = MP.HOOKS
-		and MP.HOOKS.method_targets
-		and MP.HOOKS.method_targets[Card]
-		and MP.HOOKS.method_targets[Card].methods
-		and MP.HOOKS.method_targets[Card].methods[method_name]
-
-	return hook_state and hook_state.original
-end
+local gradient_calculate_joker_ref = Card.calculate_joker
 
 local function with_virtual_rank(card, rank, func)
 	local previous = Gradient.virtual_ranks[card]
 	Gradient.virtual_ranks[card] = rank
 
 	local ok, result = xpcall(func, function(err)
-		if build_traceback then
-			return build_traceback(err)
-		end
-		return tostring(err)
+		return error_with_traceback(err)
 	end)
 
 	if previous == nil then
@@ -231,17 +239,12 @@ local function context_rank_cards(context)
 end
 
 local function calculate_with_virtual_ranks(joker, context)
-	local original = get_hook_original("calculate_joker")
-	if type(original) ~= "function" then
-		return pack_result()
-	end
-
 	Gradient.generic_rank_depth = Gradient.generic_rank_depth + 1
 
 	local ok, result = xpcall(function()
 		local function call_original()
 			local result, had_side_effect = track_side_effects(function()
-				return pack_result(original(joker, context))
+				return pack_result(gradient_calculate_joker_ref(joker, context))
 			end)
 			result.had_side_effect = had_side_effect
 			return result
@@ -263,10 +266,7 @@ local function calculate_with_virtual_ranks(joker, context)
 
 		return pack_result()
 	end, function(err)
-		if build_traceback then
-			return build_traceback(err)
-		end
-		return tostring(err)
+		return error_with_traceback(err)
 	end)
 
 	Gradient.generic_rank_depth = math.max(0, Gradient.generic_rank_depth - 1)
@@ -277,53 +277,61 @@ local function calculate_with_virtual_ranks(joker, context)
 	return result
 end
 
-MP.HOOKS.register_method_hook(Card, "Card", "get_id", "mp.gradient.virtual_rank_id", {
-	after = function(ctx, self)
-		if gradient_active() and Gradient.virtual_ranks[self] then
-			ctx.results = { Gradient.virtual_ranks[self], n = 1 }
-		end
-	end,
-})
+local gradient_get_id_ref = Card.get_id
+function Card:get_id()
+	local id = gradient_get_id_ref(self)
+	local virtual_rank = Gradient.virtual_ranks[self]
+	if virtual_rank and gradient_active() then
+		return virtual_rank
+	end
+	return id
+end
 
-MP.HOOKS.register_method_hook(Card, "Card", "is_face", "mp.gradient.effective_face_ranks", {
-	after = function(ctx, self)
-		if not gradient_active() then
-			return
-		end
-		local existing = ctx.results and ctx.results[1]
-		if existing then
-			return
-		end
-		local from_boss = ctx.args and ctx.args[1]
-		if Gradient.is_face(self, from_boss, { gradient_only = true }) then
-			ctx.results = { true, n = 1 }
-		end
-	end,
-})
+local gradient_is_face_ref = Card.is_face
+function Card:is_face(from_boss)
+	local existing = gradient_is_face_ref(self, from_boss)
+	if existing or not gradient_active() then
+		return existing
+	end
+	if Gradient.is_face(self, from_boss, { gradient_only = true }) then
+		return true
+	end
+end
 
-MP.HOOKS.register_method_hook(Card, "Card", "calculate_joker", "mp.gradient.generic_virtual_rank_replay", {
-	before = function(ctx, self)
-		if not gradient_active() then
-			return
-		end
-		local context = ctx.args and ctx.args[1]
-		if not (context and self and self.ability) then
-			return
-		end
+function Card:calculate_joker(context, ...)
+	if not gradient_active() or Gradient.generic_rank_depth > 0 or not (context and self and self.ability) then
+		return gradient_calculate_joker_ref(self, context, ...)
+	end
 
-		if Gradient.generic_rank_depth > 0 then
-			return
-		end
+	local result = calculate_with_virtual_ranks(self, context)
+	if result and (result.n or 0) > 0 then
+		return unpack_values(result, 1, result.n)
+	end
+end
 
-		ctx.skip_original = true
-		set_results(ctx, calculate_with_virtual_ranks(self, context))
-	end,
-})
+local gradient_card_update_ref = Card.update
+local nine_tally_frame_cache = {
+	frame = nil,
+	cards = nil,
+	count = nil,
+}
 
-MP.HOOKS.register_method_hook(Card, "Card", "update", "mp.gradient.cached_rank_tallies", {
-	after = function(ctx, self)
-		if gradient_active() and self.ability and type(self.ability.nine_tally) == "number" then
-			self.ability.nine_tally = Gradient.count_rank(G.playing_cards, 9)
+function Card:update(dt)
+	gradient_card_update_ref(self, dt)
+	local ability = self and self.ability
+	if ability and type(ability.nine_tally) == "number" and gradient_active() then
+		local cards = G and G.playing_cards or nil
+		local frame = MP and MP.GAME_UPDATE_CYCLE and MP.GAME_UPDATE_CYCLE.frame or nil
+		if frame and nine_tally_frame_cache.frame == frame and nine_tally_frame_cache.cards == cards then
+			ability.nine_tally = nine_tally_frame_cache.count
+		else
+			local tally = Gradient.count_rank(cards, 9)
+			if frame then
+				nine_tally_frame_cache.frame = frame
+				nine_tally_frame_cache.cards = cards
+				nine_tally_frame_cache.count = tally
+			end
+			ability.nine_tally = tally
 		end
-	end,
-})
+	end
+end

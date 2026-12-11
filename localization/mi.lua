@@ -70,16 +70,6 @@ return {
 					"{C:inactive}(I tēnei wā he {C:mult}+#2#{C:inactive} Rea)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Autō",
-				text = {
-					"Whai muri i te {C:attention}#1#{} rauna,",
-					"hokona atu tēnei Hako, ā,",
-					"ka {C:attention}tōruatia{} te {C:attention}Hako{} utu",
-					"nui rawa atu o tō {X:purple,C:white}Hoariri{}",
-					"{C:inactive}(I tēnei wā he {C:attention}#2#{C:inactive}/#3# rauna)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Parehe",
 				text = {
@@ -239,8 +229,6 @@ return {
 			k_standard_description = "Ka tāpirihia ngā Kāri MULTIPLAYER, ka tini hoki ētahi o ngā Kāri o Balatro.",
 			k_vanilla = "Kēmu Noa",
 			k_vanilla_description = "Kāore e tāpirihia ngā Kāri MULTIPLAYER, ka whakamahi noa i ngā Kāri o Balatro.",
-			k_weekly = "Kēmu-ā-Wiki",
-			k_weekly_description = "Ka tini ngā ture o tēnei kēmu i ia wiki, rua wiki rānei. Mā te tākaro ka kite! I tēnei wā: ",
 			k_tournament = "Tōnamana",
 			k_tournament_description = "Mō ngā Tōnamana, he orite ki te Kēmu Noa engari kāore he Kōwhiringa.",
 			k_badlatro = "Badlatro",

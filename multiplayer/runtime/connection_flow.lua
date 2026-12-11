@@ -411,7 +411,6 @@ MP.NETWORKING_INTERNAL.send_keep_alive_ack = connection_action_runtime.send_keep
 -- ============================================================================
 -- 4. Connection Flow & Handshake Handlers (from connection_flow.lua)
 -- ============================================================================
-local trace_runtime_event = (MP.UTILS and MP.UTILS.trace_runtime_event) or function() end
 
 local function resume_error_invalidates_saved_match(message)
 	if type(message) ~= "string" then
@@ -488,10 +487,6 @@ local function clear_failed_rejoin_state()
 		MP.MATCH_LIFECYCLE.clear_saved_resume()
 	end
 
-	if MP.CONNECTION_FEEDBACK and MP.CONNECTION_FEEDBACK.clear_self_reconnect_countdown then
-		MP.CONNECTION_FEEDBACK.clear_self_reconnect_countdown()
-	end
-
 	local session_result = MP.CONNECTION_SESSION.clear_local_lobby_session({
 		clear_reconnect = true,
 		clear_feedback = true,
@@ -501,21 +496,24 @@ local function clear_failed_rejoin_state()
 	return session_result
 end
 
-local function handle_failed_rejoin(message)
-	local notice_message = message or "Could not rejoin lobby."
-	local session_result = clear_failed_rejoin_state()
-
+local function finish_lobby_exit_notice(session_result, notice_message, show_fallback_notice)
 	if transition_to_main_menu_with_notice(notice_message) then
-		return true
+		return
 	end
 
 	if session_result and session_result.rebuilt_main_menu_shell then
 		queue_notice_after_main_menu(notice_message)
-		return true
+		return
 	end
 
 	MP.CONNECTION_SESSION.refresh_connection_status_ui()
-	queue_notice_after_main_menu(notice_message)
+	show_fallback_notice(notice_message)
+end
+
+local function handle_failed_rejoin(message)
+	local notice_message = message or "Could not rejoin lobby."
+	local session_result = clear_failed_rejoin_state()
+	finish_lobby_exit_notice(session_result, notice_message, queue_notice_after_main_menu)
 	return true
 end
 
@@ -699,19 +697,7 @@ function connection_flow.handle_kicked_from_lobby(message)
 		refresh_status = false,
 	})
 
-	if transition_to_main_menu_with_notice(notice_message) then
-		return
-	end
-
-	if session_result and session_result.rebuilt_main_menu_shell then
-		queue_notice_after_main_menu(notice_message)
-		return
-	end
-
-	-- The menu-transition path already refreshed the status UI. Only the
-	-- fallback in-place notice path still needs it here.
-	MP.CONNECTION_SESSION.refresh_connection_status_ui()
-	MP.CONNECTION_FEEDBACK.show_notice(notice_message)
+	finish_lobby_exit_notice(session_result, notice_message, MP.CONNECTION_FEEDBACK.show_notice)
 end
 
 function connection_flow.handle_disconnected()

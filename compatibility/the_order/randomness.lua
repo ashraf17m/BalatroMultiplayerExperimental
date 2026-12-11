@@ -23,6 +23,36 @@ local editions = {
 	polychrome = 227,
 }
 
+local function clear_unsaved_seed(mega_seed, prev_unsaved)
+	if G then
+		G._MP_UNSAVED_PRNG = prev_unsaved
+		if G.GAME and G.GAME.pseudorandom then
+			G.GAME.pseudorandom[mega_seed] = nil
+		end
+	end
+end
+
+local function assign_group_shuffle_values(grouped, seed, sort_cards)
+	local true_seed = pseudorandom(seed)
+	for key, cards in pairs(grouped) do
+		table.sort(cards, sort_cards)
+		local mega_seed = key .. true_seed
+		local prev_unsaved = G and G._MP_UNSAVED_PRNG or nil
+		if G then
+			G._MP_UNSAVED_PRNG = true
+		end
+		local ok, err = pcall(function()
+			for _, card in ipairs(cards) do
+				card.mp_shuffleval = pseudorandom(mega_seed)
+			end
+		end)
+		clear_unsaved_seed(mega_seed, prev_unsaved)
+		if not ok then
+			error(err, 0)
+		end
+	end
+end
+
 MP.HOOKS.register_method_hook(CardArea, "CardArea", "shuffle", "mp.the_order.deterministic_deck_shuffle", {
 	before = function(ctx, self)
 		local _seed = ctx.args[1]
@@ -41,16 +71,9 @@ MP.HOOKS.register_method_hook(CardArea, "CardArea", "shuffle", "mp.the_order.det
 			grouped_cards[key][#grouped_cards[key] + 1] = card
 		end
 
-		local true_seed = pseudorandom(_seed or "shuffle")
-		for key, cards in pairs(grouped_cards) do
-			table.sort(cards, function(left, right)
-				return left.mp_stdval > right.mp_stdval
-			end)
-			local mega_seed = key .. true_seed
-			for _, card in ipairs(cards) do
-				card.mp_shuffleval = pseudorandom(mega_seed)
-			end
-		end
+		assign_group_shuffle_values(grouped_cards, _seed or "shuffle", function(left, right)
+			return left.mp_stdval > right.mp_stdval
+		end)
 
 		table.sort(self.cards, function(left, right)
 			return left.mp_shuffleval > right.mp_shuffleval
@@ -96,16 +119,9 @@ function pseudorandom_element(_t, seed, args)
 				grouped_jokers[joker_key][#grouped_jokers[joker_key] + 1] = value
 			end
 
-			local true_seed = pseudorandom(seed)
-			for key, cards in pairs(grouped_jokers) do
-				table.sort(cards, function(left, right)
-					return (left.sort_id or 0) < (right.sort_id or 0)
-				end)
-				local mega_seed = key .. true_seed
-				for _, card in ipairs(cards) do
-					card.mp_shuffleval = pseudorandom(mega_seed)
-				end
-			end
+			assign_group_shuffle_values(grouped_jokers, seed, function(left, right)
+				return (left.sort_id or 0) < (right.sort_id or 0)
+			end)
 
 			table.sort(keys, function(left, right)
 				return left.v.mp_shuffleval > right.v.mp_shuffleval

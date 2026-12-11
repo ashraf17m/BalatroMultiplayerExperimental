@@ -198,13 +198,11 @@ local function build_lobby_warning_cache_key()
 	}, "||")
 end
 
-local function compute_lobby_warnings()
-	local warnings = {}
+local function append_peer_lobby_warnings(warnings, warning_text_colour)
 	local cheating_warning_added = false
 	local banned_mods_warning_added = false
-	local warning_text_colour = get_warning_text_colour()
-
 	local self_player_id = (G and G.MP_ID or nil)
+
 	for _, p in ipairs(MP.LOBBY.players or {}) do
 		if p.id ~= self_player_id then
 			if p.cached == false and not cheating_warning_added then
@@ -227,10 +225,23 @@ local function compute_lobby_warnings()
 			end
 		end
 	end
+end
 
-	local host = get_lobby_owner()
+local function has_host_mod_version_mismatch(host, mod_id)
+	local host_version = host.config.Mods and host.config.Mods[mod_id]
+	for _, p in ipairs(MP.LOBBY.players or {}) do
+		if not p.is_owner and p.config then
+			local guest_version = p.config.Mods and p.config.Mods[mod_id]
+			if host_version ~= guest_version then
+				return true
+			end
+		end
+	end
+	return false
+end
 
-	if host and host.config and MP.LOBBY and MP.LOBBY.lobby_type == MP.LOBBY_TYPES.ONE_V_ONE then
+local function append_extra_credit_warnings(warnings, host, warning_text_colour)
+	if MP.LOBBY and MP.LOBBY.lobby_type == MP.LOBBY_TYPES.ONE_V_ONE then
 		local guest = nil
 		for _, p in ipairs(MP.LOBBY.players or {}) do
 			if p.id ~= host.id then
@@ -238,59 +249,48 @@ local function compute_lobby_warnings()
 				break
 			end
 		end
-
-		if guest and guest.config then
-			local host_extra_credit_version = host.config.Mods["extracredit"]
-			local guest_extra_credit_version = guest.config.Mods["extracredit"]
-
-			if host_extra_credit_version ~= guest_extra_credit_version then
-				add_warning(
-					warnings,
-					get_extra_credit_warning_text("k_warning_extra_credit_mismatch"),
-					warning_text_colour
-				)
-			elseif host_extra_credit_version ~= nil then
-				add_warning(
-					warnings,
-					get_extra_credit_warning_text("k_warning_extra_credit_active"),
-					G.C.GREEN,
-					0.25
-				)
-			end
+		if not (guest and guest.config) then
+			return
 		end
-	elseif host and host.config then
-		for _, p in ipairs(MP.LOBBY.players or {}) do
-			if not p.is_owner and p.config then
-				local host_extra_credit = host.config.Mods["extracredit"]
-				local guest_extra_credit = p.config.Mods["extracredit"]
-				if host_extra_credit ~= guest_extra_credit then
-					add_warning(
-						warnings,
-						get_extra_credit_warning_text("k_warning_extra_credit_mismatch_short"),
-						warning_text_colour
-					)
-					break
-				end
-			end
+
+		local host_version = host.config.Mods and host.config.Mods["extracredit"]
+		local guest_version = guest.config.Mods and guest.config.Mods["extracredit"]
+		if host_version ~= guest_version then
+			add_warning(warnings, get_extra_credit_warning_text("k_warning_extra_credit_mismatch"), warning_text_colour)
+		elseif host_version ~= nil then
+			add_warning(warnings, get_extra_credit_warning_text("k_warning_extra_credit_active"), G.C.GREEN, 0.25)
 		end
+		return
 	end
 
-	if host and host.config then
-		if MP.UTILS.mp_version_mismatch and MP.UTILS.mp_version_mismatch(MP.LOBBY.players) then
-			add_warning(warnings, localize("k_mp_version_warning"), warning_text_colour)
-		end
-
-		local host_steamodded_version = host.config.Mods["Steamodded"]
-		for _, p in ipairs(MP.LOBBY.players or {}) do
-			if not p.is_owner and p.config then
-				local guest_steamodded_version = p.config.Mods["Steamodded"]
-				if host_steamodded_version ~= guest_steamodded_version then
-					add_warning(warnings, localize("k_steamodded_warning"), warning_text_colour)
-					break
-				end
-			end
-		end
+	if has_host_mod_version_mismatch(host, "extracredit") then
+		add_warning(warnings, get_extra_credit_warning_text("k_warning_extra_credit_mismatch_short"), warning_text_colour)
 	end
+end
+
+local function append_host_comparison_warnings(warnings, warning_text_colour)
+	local host = get_lobby_owner()
+	if not (host and host.config) then
+		return
+	end
+
+	append_extra_credit_warnings(warnings, host, warning_text_colour)
+
+	if MP.UTILS.mp_version_mismatch and MP.UTILS.mp_version_mismatch(MP.LOBBY.players) then
+		add_warning(warnings, localize("k_mp_version_warning"), warning_text_colour)
+	end
+
+	if has_host_mod_version_mismatch(host, "Steamodded") then
+		add_warning(warnings, localize("k_steamodded_warning"), warning_text_colour)
+	end
+end
+
+local function compute_lobby_warnings()
+	local warnings = {}
+	local warning_text_colour = get_warning_text_colour()
+
+	append_peer_lobby_warnings(warnings, warning_text_colour)
+	append_host_comparison_warnings(warnings, warning_text_colour)
 
 	if MP.UTILS and MP.UTILS.is_ranked_ruleset_key and MP.UTILS.is_ranked_ruleset_key(MP.LOBBY.config and MP.LOBBY.config.ruleset) then
 		local smods_warning = MP.UTILS.check_smods_recommended_version and MP.UTILS.check_smods_recommended_version() or false
@@ -440,9 +440,6 @@ end
 -- SECTION 5: LOBBY START / READY BUTTON
 -- (Consolidated from lobby_start_ready_button.lua)
 -- ============================================================================
-
-local Disableable_Button = MP.UI.Disableable_Button
-local MAIN_BUTTON_STATE = MP.UI.LOBBY_MAIN_BUTTON_STATE
 
 local function create_lobby_main_disableable_button(text_scale, button_spec)
 	return Disableable_Button({
@@ -1032,12 +1029,6 @@ end
 -- (Consolidated from lobby_menu_hooks.lua)
 -- ============================================================================
 
-MP.UI.LOBBY_MENU_RUNTIME = lobby_menu_runtime
-MP.UI.lobby_menu_runtime = lobby_menu_runtime
-
-G.FUNCS.get_lobby_main_menu_UI = lobby_menu_runtime.get_lobby_main_menu_ui
-G.FUNCS.display_lobby_main_menu_UI = lobby_menu_runtime.display_lobby_main_menu_ui
-
 MP.UI.refresh_lobby_main_menu = lobby_menu_runtime.refresh_lobby_main_menu
 
 local set_main_menu_UI_ref = set_main_menu_UI
@@ -1292,22 +1283,25 @@ local function get_random_loadout_salt()
 	if client and client.username then
 		return client.username
 	end
-	if MP.LOBBY and MP.LOBBY.username then
-		return MP.LOBBY.username
-	end
 	return (G and G.MP_ID or nil) or ""
 end
 
 local function build_random_loadout(seed, salt)
 	local config = MP.LOBBY and MP.LOBBY.config or {}
 	local run_deck = lobby_domain.get_run_deck and lobby_domain.get_run_deck() or MP.LOBBY and MP.LOBBY.run_deck or {}
+	local content_runtime = MP.CONTENT and MP.CONTENT.RUNTIME or {}
+	local back_name = roll_random_back_name(seed, salt)
+	local cocktail = run_deck.cocktail or config.cocktail or ""
+	if back_name == "Cocktail Deck" and cocktail == "" and content_runtime.get_cocktail_config then
+		cocktail = content_runtime.get_cocktail_config() or ""
+	end
 
 	return {
-		back = roll_random_back_name(seed, salt),
+		back = back_name,
 		challenge = "",
 		stake = roll_random_stake(seed, salt),
 		sleeve = run_deck.sleeve or config.sleeve or "sleeve_casl_none",
-		cocktail = run_deck.cocktail or config.cocktail or "",
+		cocktail = cocktail,
 	}
 end
 

@@ -34,7 +34,7 @@ MP.HOOKS.register_method_hook(Game, "Game", "update_shop", "mp.run_runtime.locat
 			reset_multiplayer_run_transition_state()
 		end
 
-		if MP.LOBBY.code and not G.STATE_COMPLETE and not G.GAME.USING_RUN then
+		if MP.in_match_context and MP.in_match_context() and not G.STATE_COMPLETE and not G.GAME.USING_RUN then
 			if get_current_location_type() ~= "loc_shop" then
 				if match_domain.set_spent_before_shop then
 					match_domain.set_spent_before_shop(to_big(MP.GAME.spent_total or 0))
@@ -47,7 +47,7 @@ MP.HOOKS.register_method_hook(Game, "Game", "update_shop", "mp.run_runtime.locat
 
 MP.HOOKS.register_method_hook(Game, "Game", "update_blind_select", "mp.run_runtime.location_selecting", {
 	before = function()
-		if MP.LOBBY.code and not G.STATE_COMPLETE then
+		if MP.in_match_context and MP.in_match_context() and not G.STATE_COMPLETE then
 			set_multiplayer_location("loc_selecting")
 		end
 	end,
@@ -58,6 +58,12 @@ MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.run_runtime.start_r
 		local run_args = ctx and ctx.args and ctx.args[1]
 		if not (run_args and run_args.savetext) then
 			G.sort_id = 0
+		end
+		-- Opt-in solo recording starts BEFORE the run so the start_run after
+		-- hooks (which record START_RUN whenever the recorder is active) see it.
+		-- Lobby matches, restores, and replay playback are excluded inside.
+		if MP.RECORDER and MP.RECORDER.maybe_start_singleplayer then
+			MP.RECORDER.maybe_start_singleplayer(run_args)
 		end
 		-- Replay restores the recorded ruleset into LOBBY.config but has no lobby code, so
 		-- get_active_ruleset() reports nil; fall back to it or LoadReworks resets pools to vanilla.
@@ -95,3 +101,26 @@ MP.HOOKS.register_method_hook(Game, "Game", "start_run", "mp.run_runtime.start_r
 		-- would reuse step 1 and get dropped by spectators as a duplicate.
 	end,
 })
+
+-- Solo recording lifecycle: wins, losses, and quits all close the recording.
+-- win_game shows its overlay without an immediate state change, so a per-frame
+-- terminal check is the version-independent way to catch both outcomes. The
+-- step guard keeps the MENU branch from firing before the run has spawned.
+if MP.GAME_UPDATE_CYCLE and MP.GAME_UPDATE_CYCLE.register_after then
+	MP.GAME_UPDATE_CYCLE.register_after("mp.run_runtime.solo_recording_finish", function()
+		local rec = MP.RECORDER
+		if not (rec and rec.is_recording and rec.kind == "singleplayer") then
+			return
+		end
+		if not (G and G.STATES) then
+			return
+		end
+		if G.GAME and G.GAME.won then
+			rec.finish_match("win", "completed")
+		elseif G.STATE == G.STATES.GAME_OVER then
+			rec.finish_match("loss", "completed")
+		elseif G.STATE == G.STATES.MENU and (tonumber(rec.step_index) or 0) > 0 then
+			rec.finish_match("abandoned", "completed")
+		end
+	end, 6)
+end

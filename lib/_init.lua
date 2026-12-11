@@ -5,13 +5,31 @@ function MP.UTILS.is_finite_number(value)
 end
 MP.UTILS.is_safe_number = MP.UTILS.is_finite_number
 
+function MP.UTILS.get_profile_prefix()
+	local profile = (G and G.SETTINGS and G.SETTINGS["profile"] or 1)
+	return tostring(profile) .. "/"
+end
+
+-- Overflow contract (shared with the server's InsaneInt parser): a vanilla
+-- score that overflowed a double (+inf, shown as "naneinf", or NaN) is a real
+-- played hand, not an invalid one. It is reported as the largest double so the
+-- server records it and it beats every finite score. Negative overflow is 0.
+MP.UTILS.MAX_DOUBLE_SCORE_TEXT = "1.7976931348623157e308"
+
 function MP.UTILS.normalize_score_text(value)
 	if type(value) == "string" then
 		return string.gsub(value, ",", "")
 	end
 
 	local to_big_fn = to_big or function(v) return v end
-	return string.gsub(tostring(to_big_fn(value or 0)), ",", "")
+	local big_value = to_big_fn(value or 0)
+	if type(big_value) == "number" and not MP.UTILS.is_finite_number(big_value) then
+		if big_value == -math.huge then
+			return "0"
+		end
+		return MP.UTILS.MAX_DOUBLE_SCORE_TEXT
+	end
+	return string.gsub(tostring(big_value), ",", "")
 end
 
 function MP.UTILS.copy_table_shallow(source)
@@ -59,24 +77,41 @@ local function format_runtime_trace_value(value)
 end
 
 local function trim_runtime_trace_log_if_needed()
-	if not (love and love.filesystem and love.filesystem.getInfo and love.filesystem.remove) then
+	local fs = love and love.filesystem
+	if not (fs and fs.getInfo and fs.remove) then
 		return
 	end
 
-	local ok, info = pcall(love.filesystem.getInfo, RUNTIME_TRACE_LOG_FILE)
-	if ok and info and tonumber(info.size) and tonumber(info.size) > MAX_RUNTIME_TRACE_LOG_BYTES then
-		pcall(love.filesystem.remove, RUNTIME_TRACE_LOG_FILE)
+	local info = fs.getInfo(RUNTIME_TRACE_LOG_FILE)
+	if not (info and tonumber(info.size) and tonumber(info.size) > MAX_RUNTIME_TRACE_LOG_BYTES) then
+		return
 	end
+
+	local keep_bytes = math.floor(MAX_RUNTIME_TRACE_LOG_BYTES / 2)
+	if fs.read and fs.write then
+		local content = fs.read(RUNTIME_TRACE_LOG_FILE)
+		if type(content) == "string" and #content > keep_bytes then
+			local tail = content:sub(-keep_bytes)
+			local nl = tail:find("\n", 1, true)
+			if nl and nl < #tail then
+				tail = tail:sub(nl + 1)
+			end
+			if fs.write(RUNTIME_TRACE_LOG_FILE, "--- Runtime trace log trimmed ---\n" .. tail) then
+				return
+			end
+		end
+	end
+	fs.remove(RUNTIME_TRACE_LOG_FILE)
 end
 
 local function append_runtime_trace_log(message)
-	if not (love and love.filesystem and love.filesystem.append) then
+	local fs = love and love.filesystem
+	if not (fs and fs.append) then
 		return false
 	end
 
 	trim_runtime_trace_log_if_needed()
-	local ok = pcall(love.filesystem.append, RUNTIME_TRACE_LOG_FILE, message .. "\n")
-	return ok == true
+	return fs.append(RUNTIME_TRACE_LOG_FILE, message .. "\n") == true
 end
 
 function MP.UTILS.is_runtime_trace_enabled()
@@ -122,6 +157,18 @@ function MP.UTILS.trace_gameplay(feature, event, fields)
 	end
 	local ok, emitted = pcall(testing.log_gameplay, feature, event, fields)
 	return ok and emitted ~= false
+end
+
+function MP.UTILS.trace_replay(event, fields)
+	return MP.UTILS.trace_gameplay("replay", event, fields)
+end
+
+function MP.UTILS.with_phantom_sync_suppressed(callback)
+	local content_runtime = MP.CONTENT and MP.CONTENT.RUNTIME or nil
+	if content_runtime and content_runtime.with_phantom_sync_suppressed then
+		return content_runtime.with_phantom_sync_suppressed(callback)
+	end
+	return callback()
 end
 
 MP.UTILS.build_traceback = (MP.BOOTSTRAP_INTERNAL and MP.BOOTSTRAP_INTERNAL.build_traceback) or function(err)
@@ -208,7 +255,7 @@ function MP.UTILS.load_required_service(file_path, required_methods, warning_mes
 end
 
 local function get_localization_dictionary()
-	return G and G.localization and G.localization.misc and G.localization.misc.dictionary or {}
+	return G.localization.misc.dictionary
 end
 
 local function resolve_team_row_location_label(row_key)
@@ -234,6 +281,11 @@ local function join_location_text(location, location_text, value)
 	return location_text .. value
 end
 
+local LOCATION_FALLBACK_TEXT = {
+	loc_ready_for_team_row = "Ready for ",
+	loc_ready_to_skip_for_team_row = "ready to skip ",
+}
+
 function MP.UTILS.resolve_location_text(location_str)
 	if not location_str then
 		return nil, "Unknown"
@@ -255,13 +307,7 @@ function MP.UTILS.resolve_location_text(location_str)
 
 	if (location == "loc_ready_for_team_row" or location == "loc_ready_to_skip_for_team_row")
 		and value and value ~= "" then
-		local location_text = dictionary[location]
-		if location_text == nil and location == "loc_ready_for_team_row" then
-			location_text = "Ready for "
-		elseif location_text == nil and location == "loc_ready_to_skip_for_team_row" then
-			location_text = "ready to skip "
-		end
-
+		local location_text = dictionary[location] or LOCATION_FALLBACK_TEXT[location]
 		return location, location_text .. resolve_team_row_location_label(value)
 	end
 
@@ -277,11 +323,8 @@ function MP.UTILS.resolve_location_text(location_str)
 	end
 
 	local location_text = dictionary[location]
-	if location_text == nil and location == "loc_ready_to_skip_for_team_row" then
-		location_text = "ready to skip "
-	end
 	if location_text == nil then
-		location_text = location or "Unknown"
+		location_text = LOCATION_FALLBACK_TEXT[location] or location or "Unknown"
 	end
 
 	return location, join_location_text(location, location_text, value)

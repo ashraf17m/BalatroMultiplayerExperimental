@@ -1,6 +1,11 @@
 return [[
 local mainThreadCoroutineFailed = false
 local networkCoroutineFailed = false
+local SOCKET_IDLE_TIMEOUT = 0.01
+local readWaitList = {}
+local writeWaitList = {}
+local getSocketTime = socket.gettime or os.clock
+local lastLoopTime = getSocketTime()
 
 local function reportCoroutineFailure(name, err)
 	local message = string.format("%s coroutine failed: %s", name, tostring(err))
@@ -21,7 +26,34 @@ local function resumeThreadCoroutine(name, coroutineRef, alreadyFailed)
 	return false
 end
 
+local function waitForSocketActivity()
+	if mainThreadHadMoreWork or networkHadMoreWork then
+		return
+	end
+
+	if Networking.Client and not isSocketClosed and socket.select then
+		readWaitList[1] = Networking.Client
+		local sendWait = nil
+		if outgoingBuffer ~= "" then
+			writeWaitList[1] = Networking.Client
+			sendWait = writeWaitList
+		end
+		local ok = pcall(socket.select, readWaitList, sendWait, SOCKET_IDLE_TIMEOUT)
+		readWaitList[1] = nil
+		writeWaitList[1] = nil
+		if ok then
+			return
+		end
+	end
+
+	socket.sleep(SOCKET_IDLE_TIMEOUT)
+end
+
 while true do
+	local now = getSocketTime()
+	local loopDt = math.max(0, now - lastLoopTime)
+	lastLoopTime = now
+
 	mainThreadCoroutineFailed = resumeThreadCoroutine("ui-to-network", mainThreadCoroutine, mainThreadCoroutineFailed)
 	networkCoroutineFailed = resumeThreadCoroutine("network-to-ui", networkCoroutine, networkCoroutineFailed)
 
@@ -30,7 +62,7 @@ while true do
 	end
 
 	if isReconnecting then
-		reconnectTimer = reconnectTimer - 0.05
+		reconnectTimer = reconnectTimer - loopDt
 		if reconnectTimer <= 0 then
 			reconnectAttempt = reconnectAttempt + 1
 			if reconnectAttempt <= maxReconnectAttempts then
@@ -39,6 +71,8 @@ while true do
 				if not Networking.connect() then
 					reconnectTimer = delay
 				end
+				-- Do not subtract blocking connect latency from the post-failure cooldown.
+				lastLoopTime = getSocketTime()
 			else
 				isReconnecting = false
 				pushDisconnectedAction()
@@ -63,6 +97,6 @@ while true do
 		end
 	end
 
-	socket.sleep(0.05)
+	waitForSocketActivity()
 end
 ]]

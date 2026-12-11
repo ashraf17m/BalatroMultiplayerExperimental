@@ -56,6 +56,7 @@ local END_GAME_DOMAIN_METHODS = {
 	"get_self_player",
 	"get_standings_participants",
 	"capture_view_players",
+	"hydrate_view_state",
 	"resolve_view_target",
 	"select_view_target",
 }
@@ -98,7 +99,26 @@ local function reset_end_game_request_runtime_state(runtime)
 	end
 end
 
+local function is_replay_mode()
+	return not not (MP.REPLAY and MP.REPLAY.is_playing)
+end
+
+local function is_spectator_client()
+	local self_player = MP.get_self_lobby_player and MP.get_self_lobby_player() or nil
+	return not not (
+		(MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role))
+		or (MP.is_spectator_player and MP.is_spectator_player(self_player))
+	)
+end
+
 local function get_current_end_game_lobby_code()
+	if is_replay_mode() then
+		local replay_id = MP.REPLAY and MP.REPLAY.data and MP.REPLAY.data.manifest and MP.REPLAY.data.manifest.id or nil
+		if replay_id ~= nil then
+			return "replay:" .. tostring(replay_id)
+		end
+		return "replay"
+	end
 	local code = MP.LOBBY and MP.LOBBY.code or nil
 	if type(code) == "string" then
 		return code
@@ -108,6 +128,27 @@ local function get_current_end_game_lobby_code()
 	end
 	return ""
 end
+
+local function get_effective_self_player_id()
+	if is_replay_mode() then
+		local store = MP.UI and MP.UI.get_runtime_store and MP.UI.get_runtime_store() or nil
+		local runtime = store and store.end_game_view or nil
+		if runtime and runtime.replay_self_player_id ~= nil then
+			return runtime.replay_self_player_id
+		end
+		local data = MP.REPLAY and MP.REPLAY.data or nil
+		local replay_end_self = data and data.end_game and data.end_game.self_player_id or nil
+		if replay_end_self ~= nil then
+			return replay_end_self
+		end
+		local viewpoint = data and data.initial_snapshot and data.initial_snapshot.lobby and data.initial_snapshot.lobby.viewpoint_player_id or nil
+		if viewpoint ~= nil then
+			return viewpoint
+		end
+	end
+	return (G and G.MP_ID or nil)
+end
+end_game_view_runtime.get_end_game_self_player_id = get_effective_self_player_id
 
 local function build_end_game_view_cache()
 	local cache = {
@@ -163,7 +204,10 @@ local function get_runtime_target_player(runtime)
 	end
 
 	local lobby_player = MP.get_lobby_player_by_id and MP.get_lobby_player_by_id(target_id) or nil
-	return lobby_player or get_snapshot_player_by_id(runtime.players, target_id)
+	return lobby_player
+		or get_snapshot_player_by_id(runtime.players, target_id)
+		or (runtime.self_player and runtime.self_player.id == target_id and runtime.self_player)
+		or nil
 end
 
 local function get_view_target_relation(target)
@@ -171,25 +215,27 @@ local function get_view_target_relation(target)
 		return "player"
 	end
 
-	local self_player = MP.get_self_lobby_player and MP.get_self_lobby_player() or nil
-	if self_player and target.id == self_player.id then
-		return "self"
-	end
+	if not is_spectator_client() then
+		local self_id = get_effective_self_player_id()
+		if self_id and target.id == self_id then
+			return "self"
+		end
 
-	if self_player and MP.lobby_players_share_sync_group and MP.lobby_players_share_sync_group(self_player, target) then
-		return "teammate"
+		local self_player = MP.get_self_lobby_player and MP.get_self_lobby_player() or nil
+		if not self_player and self_id then
+			self_player = end_game_domain.get_self_player(MP.LOBBY and MP.LOBBY.players or nil, self_id)
+		end
+		if self_player and MP.lobby_players_share_sync_group and MP.lobby_players_share_sync_group(self_player, target) then
+			return "teammate"
+		end
 	end
 
 	return "enemy"
 end
 
 local function localize_or_fallback(key, fallback)
-	if type(localize) ~= "function" then
-		return fallback
-	end
-
-	local ok, value = pcall(localize, key)
-	if not ok or type(value) ~= "string" or value == "" or value == key or string.find(value, "ERROR") then
+	local value = localize(key)
+	if type(value) ~= "string" or value == "" or value == key or string.find(value, "ERROR") then
 		return fallback
 	end
 
@@ -200,12 +246,9 @@ local function localize_hand_or_fallback(hand_key)
 	if type(hand_key) ~= "string" or hand_key == "" then
 		return localize_or_fallback("k_none", "None")
 	end
-	if type(localize) ~= "function" then
-		return hand_key
-	end
 
-	local ok, value = pcall(localize, hand_key, "poker_hands")
-	if not ok or type(value) ~= "string" or value == "" or value == hand_key or string.find(value, "ERROR") then
+	local value = localize(hand_key, "poker_hands")
+	if type(value) ~= "string" or value == "" or value == hand_key or string.find(value, "ERROR") then
 		return hand_key
 	end
 
@@ -318,11 +361,11 @@ local function reset_end_game_view_local_state(runtime, options)
 	options = options or {}
 	local preserved_cache = options.preserve_cache == true and runtime.cache or nil
 	runtime.cache = preserved_cache or {}
+	runtime.replay_self_player_id = nil
 	runtime.jokers_area = nil
 	runtime.nemesis_deck_card_count = 0
 	runtime.summary = nil
 	runtime.summary_display = reset_end_game_summary_display(runtime.summary_display)
-	runtime.last_summary_refresh_at = nil
 	runtime.loaded_target_id = nil
 	runtime.prefetch_started = false
 	runtime.jokers_text = ""
@@ -360,14 +403,14 @@ end
 function end_game_view_runtime.get_viewable_players()
 	return end_game_domain.get_viewable_players(
 		MP.LOBBY and MP.LOBBY.players or nil,
-		(G and G.MP_ID or nil)
+		get_effective_self_player_id()
 	)
 end
 
 function end_game_view_runtime.get_end_game_self_player()
 	return end_game_domain.get_self_player(
 		MP.LOBBY and MP.LOBBY.players or nil,
-		(G and G.MP_ID or nil)
+		get_effective_self_player_id()
 	)
 end
 
@@ -375,15 +418,19 @@ function end_game_view_runtime.get_end_game_standings_participants()
 	return end_game_domain.get_standings_participants()
 end
 
-function end_game_view_runtime.capture_end_game_view_players()
+function end_game_view_runtime.capture_end_game_view_players(preferred_target_id)
 	local end_game_view = end_game_view_runtime.get_end_game_view_runtime()
 	local standings_players = MP.UI.get_live_match_standings_players
 		and MP.UI.get_live_match_standings_players()
 		or {}
+	preferred_target_id = preferred_target_id
+		or (MP.SPECTATOR and (MP.SPECTATOR.target_player_id or MP.SPECTATOR.last_target_player_id))
+		or nil
 	local snapshot = end_game_domain.capture_view_players(
 		(MP.LOBBY and MP.LOBBY.players) or {},
-		(G and G.MP_ID or nil),
-		standings_players
+		get_effective_self_player_id(),
+		standings_players,
+		preferred_target_id
 	)
 	sync_end_game_view_domain_state(end_game_view)
 
@@ -394,7 +441,7 @@ function end_game_view_runtime.get_view_target_state()
 	local end_game_view = end_game_view_runtime.get_end_game_view_runtime()
 	local players, target, target_index = end_game_domain.resolve_view_target(
 		MP.LOBBY and MP.LOBBY.players or nil,
-		(G and G.MP_ID or nil)
+		get_effective_self_player_id()
 	)
 	sync_end_game_view_domain_state(end_game_view)
 
@@ -560,7 +607,6 @@ end
 
 local function clear_preview_card_area(area)
 	if not (area and area.cards) then return end
-	local content_runtime = MP.CONTENT and MP.CONTENT.RUNTIME or nil
 	local function clear_cards()
 		for i = #area.cards, 1, -1 do
 			if area.cards[i] then
@@ -570,11 +616,7 @@ local function clear_preview_card_area(area)
 		end
 		area.cards = {}
 	end
-	if content_runtime and content_runtime.with_phantom_sync_suppressed then
-		content_runtime.with_phantom_sync_suppressed(clear_cards)
-	else
-		clear_cards()
-	end
+	MP.UTILS.with_phantom_sync_suppressed(clear_cards)
 end
 
 function end_game_view_runtime.clear_end_game_target_preview()
@@ -675,6 +717,12 @@ end
 
 function end_game_view_runtime.prefetch_end_game_view_players()
 	local end_game_view = end_game_view_runtime.get_end_game_view_runtime()
+	if is_replay_mode() or not (MP.LOBBY and MP.LOBBY.code) then
+		trace_runtime_event("end_game.prefetch_skipped", {
+			reason = is_replay_mode() and "offline_replay" or "no_lobby",
+		})
+		return false
+	end
 	if end_game_view.prefetch_started then
 		trace_runtime_event("end_game.prefetch_skipped", {
 			reason = "already_started",
@@ -702,20 +750,6 @@ function end_game_view_runtime.prefetch_end_game_view_players()
 	return requested > 0
 end
 
-function end_game_view_runtime.refresh_end_game_view_target_summary()
-	local end_game_view = end_game_view_runtime.get_end_game_view_runtime()
-	local target_id = end_game_view.target_id
-	if not target_id then return false end
-
-	local cache = end_game_view_runtime.get_end_game_view_cache(target_id)
-	if not cache then return false end
-	if load_cached_end_game_view_payload(target_id, "summary", end_game_view, cache) then
-		return true
-	end
-	end_game_view_runtime.apply_end_game_summary({}, target_id)
-	return false
-end
-
 function end_game_view_runtime.request_end_game_view_target(target)
 	if not (target and target.id) then return false end
 	local end_game_view = end_game_view_runtime.get_end_game_view_runtime()
@@ -730,7 +764,7 @@ function end_game_view_runtime.request_end_game_view_target(target)
 	end_game_domain.select_view_target(
 		target,
 		MP.LOBBY and MP.LOBBY.players or nil,
-		(G and G.MP_ID or nil)
+		get_effective_self_player_id()
 	)
 	sync_end_game_view_domain_state(end_game_view)
 	end_game_view.showing_own_jokers = false
@@ -903,7 +937,172 @@ local function build_local_end_game_summary()
 end
 
 local function encode_local_end_game_summary(summary)
-	return MP.UTILS.str_pack_and_encode(summary or build_local_end_game_summary(), "end_game.summary")
+	if not (MP.UTILS and MP.UTILS.str_pack_and_encode) then
+		return ""
+	end
+	return MP.UTILS.str_pack_and_encode(summary or build_local_end_game_summary(), "end_game.summary") or ""
+end
+
+local function get_cached_self_payload_while_spectating(request_kind)
+	if not (is_spectator_client() and G and G.MP_ID) then
+		return nil
+	end
+	local state = END_GAME_REQUEST_STATES[request_kind]
+	local cache = state and end_game_view_runtime.get_end_game_view_cache(G.MP_ID) or nil
+	if cache and has_cached_end_game_payload(cache, state, request_kind) then
+		return cache[state.cache_payload_key]
+	end
+	return nil
+end
+
+local function encode_local_jokers_payload()
+	local joker_cards = (G and G.jokers and G.jokers.cards or nil)
+	if not joker_cards or not (BALATRO.save_card_area and MP.UTILS and MP.UTILS.str_pack_and_encode) then
+		return ""
+	end
+	local jokers_save = BALATRO.save_card_area(G and G.jokers or nil)
+	return MP.UTILS.str_pack_and_encode(jokers_save, "end_game.jokers") or ""
+end
+
+local function encode_local_deck_payload()
+	local parts = {}
+	for _, card in ipairs((G and G.playing_cards) or {}) do
+		local entry = card_to_string(card)
+		if entry ~= "" then
+			parts[#parts + 1] = ";" .. entry
+		end
+	end
+	return table.concat(parts)
+end
+
+local function populate_missing_cache_from_live_board(target_id, end_game_view)
+	if not target_id then
+		return
+	end
+	local cache = end_game_view_runtime.get_end_game_view_cache(target_id)
+	if not cache then
+		return
+	end
+	if not cache.end_game_jokers_received or tostring(cache.end_game_jokers_payload or "") == "" then
+		local encoded_jokers = encode_local_jokers_payload()
+		if encoded_jokers ~= "" or not cache.end_game_jokers_received then
+			cache.end_game_jokers_payload = encoded_jokers
+			cache.end_game_jokers_received = true
+			cache.end_game_jokers_error_message = nil
+		end
+	end
+	if not cache.nemesis_deck_received or tostring(cache.nemesis_deck_string or "") == "" then
+		local encoded_deck = encode_local_deck_payload()
+		if encoded_deck ~= "" or not cache.nemesis_deck_received then
+			cache.nemesis_deck_string = encoded_deck
+			cache.nemesis_deck_received = true
+			cache.nemesis_deck_error_message = nil
+		end
+	end
+	if not cache.end_game_summary_received or tostring(cache.end_game_summary_payload or "") == "" then
+		local encoded_summary = encode_local_end_game_summary(build_local_end_game_summary())
+		if encoded_summary ~= "" or not cache.end_game_summary_received then
+			cache.end_game_summary_payload = encoded_summary
+			cache.end_game_summary_received = true
+			cache.end_game_summary_error_message = nil
+		end
+	end
+	if end_game_view and end_game_view.target_id == target_id then
+		end_game_view_runtime.load_end_game_view_cache(target_id)
+	end
+end
+
+function end_game_view_runtime.prepare_spectator_end_game_view(target_id)
+	end_game_view_runtime.reset_end_game_view_runtime({ preserve_cache = true })
+	end_game_view_runtime.capture_end_game_view_players(target_id)
+	local end_game_view = end_game_view_runtime.get_end_game_view_runtime()
+	if target_id then
+		populate_missing_cache_from_live_board(target_id, end_game_view)
+	end
+	return end_game_view
+end
+
+function end_game_view_runtime.load_replay_end_game_state(replay)
+	local end_game_view = end_game_view_runtime.reset_end_game_view_runtime({ preserve_cache = false })
+	local end_game = type(replay) == "table" and type(replay.end_game) == "table" and replay.end_game or {}
+	local recorded_lobby = type(replay) == "table"
+		and type(replay.initial_snapshot) == "table"
+		and type(replay.initial_snapshot.lobby) == "table"
+		and replay.initial_snapshot.lobby
+		or nil
+	local self_id = end_game.self_player_id
+		or (recorded_lobby and recorded_lobby.viewpoint_player_id)
+		or (G and G.MP_ID and tostring(G.MP_ID))
+		or "__REPLAY_SELF__"
+	end_game_view.replay_self_player_id = self_id
+
+	local players_source = (MP.LOBBY and MP.LOBBY.players and #MP.LOBBY.players > 0 and MP.LOBBY.players)
+		or end_game.players
+		or {}
+	local self_fallback = end_game.self_player
+	if not self_fallback then
+		local found_self = false
+		for _, p in ipairs(players_source) do
+			if p and p.id == self_id then
+				found_self = true
+				break
+			end
+		end
+		if not found_self then
+			self_fallback = {
+				id = self_id,
+				username = "You",
+				is_in_match = true,
+			}
+		end
+	end
+
+	local standings = type(end_game.standings_participants) == "table" and end_game.standings_participants or {}
+	if #standings == 0 and MP.UI and MP.UI.get_live_match_standings_players then
+		standings = MP.UI.get_live_match_standings_players() or {}
+	end
+
+	end_game_domain.hydrate_view_state({
+		players = players_source,
+		self_player_id = self_id,
+		self_player = self_fallback,
+		standings_participants = standings,
+	})
+	sync_end_game_view_domain_state(end_game_view)
+
+	for player_id, saved_entry in pairs(end_game.cache or {}) do
+		if type(saved_entry) == "table" then
+			local cache = end_game_view_runtime.get_end_game_view_cache(tostring(player_id))
+			if cache then
+				if saved_entry.jokers_received then
+					cache.end_game_jokers_payload = saved_entry.jokers or ""
+					cache.end_game_jokers_received = true
+					cache.end_game_jokers_requested = false
+					cache.end_game_jokers_error_message = nil
+				end
+				if saved_entry.deck_received then
+					cache.nemesis_deck_string = saved_entry.deck or ""
+					cache.nemesis_deck_received = true
+					cache.nemesis_deck_requested = false
+					cache.nemesis_deck_error_message = nil
+				end
+				if saved_entry.summary_received then
+					cache.end_game_summary_payload = saved_entry.summary or ""
+					cache.end_game_summary_received = true
+					cache.end_game_summary_requested = false
+					cache.end_game_summary_error_message = nil
+				end
+			end
+		end
+	end
+
+	populate_missing_cache_from_live_board(self_id, end_game_view)
+	trace_runtime_event("end_game.replay_state_loaded", {
+		replay_id = replay and replay.manifest and replay.manifest.id or nil,
+		self_id = self_id,
+		peer_count = #(end_game_view.players or {}),
+	})
+	return end_game_view
 end
 
 local function join_summary_vouchers(vouchers)
@@ -946,14 +1145,6 @@ local function get_target_jokers_label(ui)
 		return ui.get_target_jokers_label()
 	end
 	return localize("k_enemy_jokers")
-end
-
-local function with_phantom_sync_suppressed(callback)
-	local content_runtime = MP.CONTENT and MP.CONTENT.RUNTIME or nil
-	if content_runtime and content_runtime.with_phantom_sync_suppressed then
-		return content_runtime.with_phantom_sync_suppressed(callback)
-	end
-	return callback()
 end
 
 local function mark_end_game_preview_cards(card_area)
@@ -1031,13 +1222,13 @@ BALATRO.set_ui_function("load_end_game_jokers", function()
 	end
 
 	success, err = pcall(function()
-		return with_phantom_sync_suppressed(function()
+		return MP.UTILS.with_phantom_sync_suppressed(function()
 			return end_game_view.jokers_area:load(card_area_save)
 		end)
 	end)
 	if not success then
 		report_end_game_jokers_failure(target_id, string.format("Failed to load player jokers: %s", err))
-		with_phantom_sync_suppressed(function()
+		MP.UTILS.with_phantom_sync_suppressed(function()
 			end_game_view.jokers_area:remove()
 		end)
 		local joker_slots = (G and G.GAME and G.GAME.starting_params and G.GAME.starting_params.joker_slots or nil) or 0
@@ -1079,7 +1270,7 @@ BALATRO.set_ui_function("load_nemesis_deck", function()
 	if
 		not end_game_view
 		or not end_game_view.nemesis_deck_string
-		or not (MP.LOBBY and MP.LOBBY.code)
+		or not ((MP.LOBBY and MP.LOBBY.code) or is_replay_mode())
 	then
 		return
 	end
@@ -1227,30 +1418,30 @@ function end_game_message_runtime.send_end_game_summary_update(force, options)
 	return summary_encoded ~= ""
 end
 
+local function reply_spectator_cached_end_game_payload(request_kind, requester_player_id, source_player_id, build_message)
+	if not is_spectator_client() then
+		return false
+	end
+	local cached_payload = requester_player_id ~= nil and get_cached_self_payload_while_spectating(request_kind) or nil
+	if cached_payload and MP.LOBBY and MP.LOBBY.code and not is_replay_mode() and build_message then
+		Client.send(build_message(cached_payload, source_player_id, requester_player_id))
+	end
+	return true
+end
+
 function end_game_message_runtime.handle_get_end_game_jokers(requester_player_id)
 	trace_runtime_event("end_game.jokers_request_received", {
 		requester_player_id = requester_player_id,
 	})
 	local source_player_id = (G and G.MP_ID or nil)
-	local joker_cards = (G and G.jokers and G.jokers.cards or nil)
-	if not joker_cards then
-		trace_runtime_event("end_game.jokers_response_send", {
-			requester_player_id = requester_player_id,
-			empty = true,
-		})
-		cache_local_final_payload("jokers", "", source_player_id, requester_player_id)
-		Client.send(MP.FEATURE_WIRE.build_receive_end_game_jokers_payload(
-			"",
-			source_player_id,
-			requester_player_id
-		))
+	if reply_spectator_cached_end_game_payload("jokers", requester_player_id, source_player_id, MP.FEATURE_WIRE.build_receive_end_game_jokers_payload) then
 		return
 	end
-
-	local jokers_save = BALATRO.save_card_area(G and G.jokers or nil)
-	local jokers_encoded = MP.UTILS.str_pack_and_encode(jokers_save, "end_game.jokers")
-
+	local jokers_encoded = encode_local_jokers_payload()
 	cache_local_final_payload("jokers", jokers_encoded, source_player_id, requester_player_id)
+	if not (MP.LOBBY and MP.LOBBY.code) or is_replay_mode() then
+		return
+	end
 	Client.send(MP.FEATURE_WIRE.build_receive_end_game_jokers_payload(
 		jokers_encoded,
 		source_player_id,
@@ -1258,7 +1449,7 @@ function end_game_message_runtime.handle_get_end_game_jokers(requester_player_id
 	))
 	trace_runtime_event("end_game.jokers_response_send", {
 		requester_player_id = requester_player_id,
-		empty = false,
+		empty = jokers_encoded == "",
 	})
 end
 
@@ -1335,6 +1526,9 @@ function end_game_message_runtime.apply_received_end_game_payload(request_kind, 
 		payload,
 		source_player_id
 	)
+	if MP.RECORDER and MP.RECORDER.update_end_game_payload and applied then
+		MP.RECORDER.update_end_game_payload(target_id, request_kind, payload)
+	end
 	if not applied then
 		trace_runtime_event("end_game.response_not_runtime_applied", {
 			request_kind = request_kind,
@@ -1358,11 +1552,14 @@ function end_game_message_runtime.handle_get_nemesis_deck(requester_player_id)
 		requester_player_id = requester_player_id,
 	})
 	local source_player_id = (G and G.MP_ID or nil)
-	local deck_str = ""
-	for _, card in ipairs(((G and G.playing_cards)) or {}) do
-		deck_str = deck_str .. ";" .. card_to_string(card)
+	if reply_spectator_cached_end_game_payload("deck", requester_player_id, source_player_id, MP.FEATURE_WIRE.build_receive_nemesis_deck_payload) then
+		return
 	end
+	local deck_str = encode_local_deck_payload()
 	cache_local_final_payload("deck", deck_str, source_player_id, requester_player_id)
+	if not (MP.LOBBY and MP.LOBBY.code) or is_replay_mode() then
+		return
+	end
 	Client.send(MP.FEATURE_WIRE.build_receive_nemesis_deck_payload(
 		deck_str,
 		source_player_id,
@@ -1394,8 +1591,14 @@ function end_game_message_runtime.handle_get_end_game_summary(requester_player_i
 		requester_player_id = requester_player_id,
 	})
 	local source_player_id = (G and G.MP_ID or nil)
+	if reply_spectator_cached_end_game_payload("summary", requester_player_id, source_player_id, MP.FEATURE_WIRE.build_receive_end_game_summary_payload) then
+		return
+	end
 	local summary_encoded = encode_local_end_game_summary(build_local_end_game_summary())
 	cache_local_final_payload("summary", summary_encoded, source_player_id, requester_player_id)
+	if not (MP.LOBBY and MP.LOBBY.code) or is_replay_mode() then
+		return
+	end
 	Client.send(MP.FEATURE_WIRE.build_receive_end_game_summary_payload(
 		summary_encoded,
 		source_player_id,
@@ -1405,6 +1608,55 @@ function end_game_message_runtime.handle_get_end_game_summary(requester_player_i
 		requester_player_id = requester_player_id,
 		has_payload = summary_encoded ~= "",
 	})
+end
+
+function end_game_message_runtime.export_replay_end_game_state(result)
+	local end_game_view = end_game_view_runtime.get_end_game_view_runtime()
+	local is_spec = is_spectator_client()
+	local self_id = nil
+	if not is_spec then
+		self_id = (G and G.MP_ID and tostring(G.MP_ID)) or "__REPLAY_SELF__"
+		populate_missing_cache_from_live_board(self_id, end_game_view)
+	end
+
+	if end_game_view.players == nil and MP.LOBBY and MP.LOBBY.code then
+		end_game_view_runtime.capture_end_game_view_players()
+	end
+
+	local cache_export = {}
+	for player_id, cache in pairs(end_game_view.cache or {}) do
+		if is_end_game_cache_for_current_lobby(cache) or player_id == self_id then
+			if cache.end_game_jokers_received or cache.nemesis_deck_received or cache.end_game_summary_received then
+				cache_export[tostring(player_id)] = {
+					jokers = cache.end_game_jokers_payload or "",
+					jokers_received = not not cache.end_game_jokers_received,
+					deck = cache.nemesis_deck_string or "",
+					deck_received = not not cache.nemesis_deck_received,
+					summary = cache.end_game_summary_payload or "",
+					summary_received = not not cache.end_game_summary_received,
+				}
+			end
+		end
+	end
+
+	local self_player = end_game_view.self_player
+	if not self_player and self_id then
+		self_player = {
+			id = self_id,
+			username = "You",
+			is_in_match = true,
+		}
+	end
+
+	return {
+		version = 1,
+		result = result,
+		self_player_id = self_id,
+		players = end_game_view.players or {},
+		self_player = self_player,
+		standings_participants = end_game_view.standings_participants or {},
+		cache = cache_export,
+	}
 end
 
 function end_game_message_runtime.handle_receive_end_game_summary(summary, source_player_id)
@@ -1431,5 +1683,10 @@ MP.NETWORKING_INTERNAL.handle_get_nemesis_deck = end_game_message_runtime.handle
 MP.NETWORKING_INTERNAL.handle_receive_nemesis_deck = end_game_message_runtime.handle_receive_nemesis_deck
 MP.NETWORKING_INTERNAL.handle_get_end_game_summary = end_game_message_runtime.handle_get_end_game_summary
 MP.NETWORKING_INTERNAL.handle_receive_end_game_summary = end_game_message_runtime.handle_receive_end_game_summary
+MP.NETWORKING_INTERNAL.export_replay_end_game_state = end_game_message_runtime.export_replay_end_game_state
+MP.UI = MP.UI or {}
+MP.UI.get_end_game_self_player_id = MP.UI.get_end_game_self_player_id or end_game_view_runtime.get_end_game_self_player_id
+MP.UI.prepare_spectator_end_game_view = MP.UI.prepare_spectator_end_game_view or end_game_view_runtime.prepare_spectator_end_game_view
+MP.UI.load_replay_end_game_state = MP.UI.load_replay_end_game_state or end_game_view_runtime.load_replay_end_game_state
 
 return end_game_view_runtime

@@ -60,11 +60,6 @@ function BALATRO.queue_event(config, queue, front)
 	return BALATRO.add_event(BALATRO.create_event(config), queue, front)
 end
 
-function BALATRO.get_overlay_menu()
-	local root = G
-	return root and root.OVERLAY_MENU or nil
-end
-
 function BALATRO.open_overlay_menu(definition_or_payload, config)
 	if definition_or_payload == nil then
 		return nil

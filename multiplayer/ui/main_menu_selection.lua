@@ -268,18 +268,13 @@ local function build_other_tab_grid(args)
 	end
 
 	local function blind_constructor(blind_spec)
-		local blind = AnimatedSprite(
-			0,
-			0,
+		local blind = MP.UI.BlindChip.create_animated(
+			blind_spec.atlas or "blind_chips",
+			blind_spec.pos,
 			1.1,
-			1.1,
-			BALATRO.get_animation_atlas(blind_spec.atlas) or BALATRO.get_animation_atlas("blind_chips"),
-			blind_spec.pos
-		)
-		blind:define_draw_steps({
-			{ shader = "dissolve", shadow_height = 0.05 },
-			{ shader = "dissolve" },
-		})
+			{ fallback_atlas = "blind_chips" }
+		) or (Moveable and Moveable())
+		if not blind then return nil end
 		blind.float = true
 		blind.states.hover.can = true
 		blind.states.drag.can = false
@@ -584,13 +579,8 @@ local function build_gamemode_action_node(gamemode_name)
 	}
 end
 
-local function should_show_lobby_access_cycle(is_ruleset)
-	return true
-end
-
 local function build_selection_tabs_panel(default_tabs, callback_name, opt_args, colour, is_ruleset)
-	local show_access_cycle = should_show_lobby_access_cycle(is_ruleset)
-	local cycle_width = show_access_cycle and 3.6 or 5
+	local cycle_width = 3.6
 	local cycle_columns = {
 		{
 			n = G.UIT.C,
@@ -607,17 +597,14 @@ local function build_selection_tabs_panel(default_tabs, callback_name, opt_args,
 				}),
 			},
 		},
-	}
-
-	if show_access_cycle then
-		cycle_columns[#cycle_columns + 1] = {
+		{
 			n = G.UIT.C,
 			config = { align = "cm", padding = 0.02 },
 			nodes = {
 				selection.build_lobby_access_mode_tab_cycle(colour, cycle_width),
 			},
-		}
-	end
+		},
+	}
 
 	return {
 		n = G.UIT.ROOT,
@@ -660,14 +647,16 @@ local function build_selection_tabs(subject, callback_name, subject_key, colour,
 	)
 end
 
+local function build_subject_info_panel(tabs_definition, action_node)
+	return build_selection_info_panel(
+		UIBox({ definition = tabs_definition, config = { align = "cm" } }),
+		action_node
+	)
+end
+
 function selection.build_gamemode_info(gamemode_name)
 	local gamemode = MP.Gamemodes["gamemode_mp_" .. gamemode_name]
-	local gamemode_info_tabs = UIBox({
-		definition = G.UIDEF.gamemode_tabs(gamemode),
-		config = { align = "cm" },
-	})
-
-	return build_selection_info_panel(gamemode_info_tabs, build_gamemode_action_node(gamemode_name))
+	return build_subject_info_panel(G.UIDEF.gamemode_tabs(gamemode), build_gamemode_action_node(gamemode_name))
 end
 
 function selection.build_gamemode_tabs(gamemode)
@@ -681,7 +670,7 @@ local function get_ruleset_selection_mode(mode)
 	return selection.get_ruleset_selection_mode and selection.get_ruleset_selection_mode() or "lobby"
 end
 
-local function build_ruleset_button_config(ruleset, mode)
+local function build_ruleset_button_config(ruleset)
 	return {
 		id = "select_gamemode_button",
 		button = ruleset.forced_gamemode and "force_" .. ruleset.forced_gamemode or "select_gamemode",
@@ -690,9 +679,9 @@ local function build_ruleset_button_config(ruleset, mode)
 	}
 end
 
-function selection.build_ruleset_continue_button(ruleset, minw, mode)
+function selection.build_ruleset_continue_button(ruleset, minw)
 	local ruleset_disabled = ruleset.is_disabled()
-	local button_config = build_ruleset_button_config(ruleset, mode)
+	local button_config = build_ruleset_button_config(ruleset)
 
 	return MP.UI.Disableable_Button({
 		id = button_config.id,
@@ -815,12 +804,7 @@ end
 
 function selection.build_ruleset_info(ruleset_name)
 	local ruleset = MP.Rulesets["ruleset_mp_" .. ruleset_name]
-	local ruleset_info_tabs = UIBox({
-		definition = G.UIDEF.ruleset_tabs(ruleset),
-		config = { align = "cm" },
-	})
-
-	return build_selection_info_panel(ruleset_info_tabs, build_ruleset_action_node(ruleset))
+	return build_subject_info_panel(G.UIDEF.ruleset_tabs(ruleset), build_ruleset_action_node(ruleset))
 end
 
 function selection.build_ruleset_tabs(ruleset)
@@ -901,24 +885,6 @@ local RULESET_SELECTION_TABS = {
 	},
 }
 
-local function localize_or_fallback(key, fallback)
-	local ok, localized = pcall(localize, key)
-	if ok and type(localized) == "string" and localized ~= "" and localized ~= key and localized ~= "ERROR" then
-		return localized
-	end
-	return fallback
-end
-
-local function compare_selection_entries(a, b)
-	if a.group_order ~= b.group_order then
-		return a.group_order < b.group_order
-	end
-	if a.selection_order ~= b.selection_order then
-		return a.selection_order < b.selection_order
-	end
-	return a.selection_key < b.selection_key
-end
-
 local function build_default_area(definition)
 	return UIBox({
 		definition = definition,
@@ -963,54 +929,6 @@ function selection.get_ruleset_selection_button_id(ruleset_key)
 	return get_ruleset_selection_name(ruleset_key) .. "_ruleset_button"
 end
 
-local function build_ruleset_buttons_data_for_tab(tab_spec)
-	local grouped_categories = {}
-	local category_order = {}
-	local ordered_entries = {}
-
-	for _, ruleset in pairs(MP.Rulesets or {}) do
-		local selection_key = get_ruleset_selection_name(ruleset.key)
-		if tab_spec.include_ruleset(ruleset, selection_key) then
-			local group_key = tab_spec.group_key and tab_spec.group_key(ruleset, selection_key)
-				or ruleset.selection_group_key
-				or "k_custom"
-			local group_order = tab_spec.group_order and tab_spec.group_order(ruleset, selection_key, group_key)
-				or tonumber(ruleset.selection_group_order)
-				or 99
-
-			ordered_entries[#ordered_entries + 1] = {
-				ruleset = ruleset,
-				selection_key = selection_key,
-				group_key = group_key,
-				group_order = group_order,
-				selection_order = tonumber(ruleset.selection_order) or 999,
-			}
-		end
-	end
-
-	table.sort(ordered_entries, compare_selection_entries)
-
-	for _, entry in ipairs(ordered_entries) do
-		local category = grouped_categories[entry.group_key]
-		if not category then
-			category = {
-				name = entry.group_key,
-				buttons = {},
-			}
-			grouped_categories[entry.group_key] = category
-			category_order[#category_order + 1] = category
-		end
-
-		category.buttons[#category.buttons + 1] = {
-			button_id = selection.get_ruleset_selection_button_id(entry.ruleset.key),
-			button_localize_key = entry.ruleset.selection_localize_key or ("k_" .. entry.selection_key),
-			button_col = entry.ruleset.selection_button_colour,
-		}
-	end
-
-	return category_order
-end
-
 local function first_ruleset_key_from_buttons_data(buttons_data)
 	for _, category in ipairs(buttons_data or {}) do
 		for _, button in ipairs(category.buttons or {}) do
@@ -1041,14 +959,17 @@ function selection.get_ruleset_selection_mode()
 end
 
 function selection.build_ruleset_selection_buttons_data(args)
-	args = args or {}
-	if args.tab_spec then
-		return build_ruleset_buttons_data_for_tab(args.tab_spec)
+	if not selection_utils or not selection_utils.build_grouped_selection_buttons_data then
+		return {}
 	end
-
+	args = args or {}
+	local tab_spec = args.tab_spec
 	return selection_utils.build_grouped_selection_buttons_data(MP.Rulesets, {
 		key_prefix = "ruleset_mp_",
 		default_group_key = "k_custom",
+		include_entry = tab_spec and tab_spec.include_ruleset or nil,
+		get_group_key = tab_spec and tab_spec.group_key or nil,
+		get_group_order = tab_spec and tab_spec.group_order or nil,
 		get_button_id = function(ruleset)
 			return selection.get_ruleset_selection_button_id(ruleset.key)
 		end,
@@ -1107,11 +1028,6 @@ local function build_main_lobby_options_columns(info_area_id, default_info_area,
 		local buttons = {}
 		for btn_idx, data in ipairs(category.buttons) do
 			local col = data.button_col or G.C.RED
-			if data.button_id == "weekly_ruleset_button" then
-				if (not MP.LOBBY.config.weekly) or (MP.LOBBY.config.weekly ~= MP.LOBBY.setup.fetched_weekly) then
-					col = G.C.DARK_EDITION
-				end
-			end
 			local button = UIBox_button({
 				id = data.button_id,
 				col = true,
@@ -1263,14 +1179,6 @@ function selection.apply_ruleset_selection(ruleset_name)
 	MP.LoadReworks(ruleset_name)
 end
 
-local function apply_default_ruleset(ruleset_name)
-	if lobby_domain.set_setup_fetched_weekly then
-		lobby_domain.set_setup_fetched_weekly("smallworld")
-	end
-
-	selection.apply_ruleset_selection(ruleset_name)
-end
-
 function selection.build_ruleset_selection_options(initial_ruleset_key, options)
 	options = options or {}
 	selection.set_ruleset_selection_mode(options.mode)
@@ -1287,7 +1195,7 @@ function selection.build_ruleset_selection_options(initial_ruleset_key, options)
 		lobby_domain.set_creation_ruleset(default_ruleset_key)
 		MP.LoadReworks(default_ruleset)
 	else
-		apply_default_ruleset(default_ruleset)
+		selection.apply_ruleset_selection(default_ruleset)
 	end
 
 	local ruleset_buttons_data = options.buttons_data or selection.build_ruleset_selection_buttons_data() or {}
@@ -1327,7 +1235,7 @@ function selection.build_ruleset_selection_tabs(initial_ruleset_key, options)
 		local tab_ruleset_key = first_ruleset_key_from_buttons_data(buttons_data)
 		if tab_ruleset_key then
 			local requested_key_belongs_here = ruleset_key_belongs_to_tab(requested_ruleset_key, tab_spec)
-			local tab_label = localize_or_fallback(tab_spec.label_key, tab_spec.fallback_label)
+			local tab_label = MP.UI.UTILS.safe_localize(tab_spec.label_key, tab_spec.fallback_label)
 			local chosen_by_label = options.chosen_label and tab_label == options.chosen_label
 			if requested_key_belongs_here then
 				tab_ruleset_key = requested_ruleset_key
@@ -1565,10 +1473,6 @@ function G.FUNCS.change_lobby_access_mode(e)
 end
 
 function G.FUNCS.change_ruleset_selection(e)
-	if e.config.id == "weekly_ruleset_button" and G.FUNCS.weekly_interrupt(e) then
-		return
-	end
-
 	local default_ruleset_key = lobby_domain.get_creation_ruleset and lobby_domain.get_creation_ruleset()
 		or MP.DEFAULT_LOBBY_CREATION_RULESET
 	local default_button = selection.get_ruleset_selection_button_id

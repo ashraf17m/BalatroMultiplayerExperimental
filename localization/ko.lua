@@ -650,8 +650,6 @@ return {
 			k_survival = "서바이벌",
 			k_survival_description = "가장 먼 블라인드를\n돌파한 플레이어가 승리합니다.\n\n네메시스 블라인드는 없으며\n점진적인 성장에 집중합니다.",
 
-			k_weekly = "위클리",
-			k_weekly_description = "주기적으로 변경되는\n특별 룰셋입니다.\n\n이번 주 규칙을 직접 확인하세요!",
 
 			k_smallworld = "스몰 월드",
 			k_smallworld_description = "조커, 소모품, 바우처,\n태그의 대부분이\n매 게임 무작위로 금지됩니다.\n\n중복은 허용됩니다.",

@@ -61,25 +61,23 @@ if MP.PLATFORM.SMODS.is_mod_loadable("Distro") then
 		end,
 	})
 
-	MP.HOOKS.register_method_hook(Game, "Game", "update_selecting_hand", "mp.distro.discord_hand_activity", {
-		before = function()
+	local distro_update_selecting_hand_ref = Game.update_selecting_hand
+	function Game:update_selecting_hand(dt)
+		if MP.LOBBY.code and not G.STATE_COMPLETE then
 			send_multiplayer_activity_state(
 				G.GAME.current_round.hands_left .. " Hands, " .. G.GAME.current_round.discards_left .. " Discards left"
 			)
-		end,
-		after = function(ctx)
-			ctx.results = { n = 0 }
-		end,
-	})
+		end
+		return distro_update_selecting_hand_ref(self, dt)
+	end
 
-	MP.HOOKS.register_method_hook(Game, "Game", "update_shop", "mp.distro.discord_shop_activity", {
-		before = function()
+	local distro_update_shop_ref = Game.update_shop
+	function Game:update_shop(dt)
+		if MP.LOBBY.code and not G.STATE_COMPLETE then
 			send_multiplayer_activity_state("Shopping")
-		end,
-		after = function(ctx)
-			ctx.results = { n = 0 }
-		end,
-	})
+		end
+		return distro_update_shop_ref(self, dt)
+	end
 
 	MP.HOOKS.register_method_hook(Game, "Game", "main_menu", "mp.distro.discord_lobby_activity", {
 		after = function(ctx)

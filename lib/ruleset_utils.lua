@@ -56,10 +56,6 @@ function MP.UTILS.is_standard_ruleset()
 	return false
 end
 
-function MP.UTILS.get_weekly()
-	return MP.PLATFORM.SMODS.get_config_value("weekly")
-end
-
 function MP.UTILS.timer_base()
 	local ruleset = MP.current_ruleset and MP.current_ruleset() or {}
 	local lobby_config = MP.LOBBY and MP.LOBBY.config or {}

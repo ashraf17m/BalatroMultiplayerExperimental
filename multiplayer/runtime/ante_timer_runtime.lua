@@ -309,68 +309,57 @@ function ante_timer_runtime.apply_recorded_state(data)
 	if not (MP.GAME and type(data) == "table") then
 		return false
 	end
+	local resolved_time = get_current_local_ante_timer_value(data.time)
 	if match_domain.apply_timer_state then
-		match_domain.apply_timer_state(data.time, data.timer_started)
+		match_domain.apply_timer_state(resolved_time, data.timer_started)
 	else
-		MP.GAME.timer = normalize_ante_timer_time(data.time)
+		MP.GAME.timer = resolved_time
 		MP.GAME.timer_started = not not data.timer_started
 	end
 	MP.GAME.nemesis_timer_started = not not data.nemesis_timer_started
 	MP.GAME.timer_server_sync = nil
 	stop_local_ante_timer_runtime()
+	if MP.UI and MP.UI.refresh_timer_hud_binding then
+		MP.UI.refresh_timer_hud_binding()
+	end
 	return true
 end
 
-function ante_timer_runtime.handle_start_ante_timer(time, server_now, deadline_at, timer_generation, skip_shared_route)
+local function handle_ante_timer_event(shared_event, timer_started, play_sfx, buffer_method_name, time, server_now, deadline_at, timer_generation, skip_shared_route)
 	local router = MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.route_shared_event
 	if router and not skip_shared_route then
-		return router("START_ANTE_TIMER", {
+		return router(shared_event, {
 			time = time, serverNow = server_now, deadlineAt = deadline_at, timerGeneration = timer_generation,
 			local_timer = MP.timer_is_local and MP.timer_is_local() or false,
 		}, function()
-			ante_timer_runtime.handle_start_ante_timer(time, server_now, deadline_at, timer_generation, true)
+			handle_ante_timer_event(shared_event, timer_started, play_sfx, buffer_method_name, time, server_now, deadline_at, timer_generation, true)
 		end)
 	end
-	if
-		MP.RESUME
-		and MP.RESUME.buffer_runtime_start_ante_timer
-		and MP.RESUME.buffer_runtime_start_ante_timer(time, server_now, deadline_at, timer_generation)
-	then
+	local buffer_method = MP.RESUME and MP.RESUME[buffer_method_name] or nil
+	if buffer_method and buffer_method(time, server_now, deadline_at, timer_generation) then
 		return
 	end
 
 	if MP.timer_is_local and MP.timer_is_local() then
-		ante_timer_runtime.apply_local_signal(TIMER_STARTED, false, PLAY_TIMER_SFX)
+		ante_timer_runtime.apply_local_signal(timer_started, false, play_sfx)
 		return
 	end
 
-	ante_timer_runtime.start(time, server_now, deadline_at, timer_generation)
+	ante_timer_runtime.apply_state(time, timer_started, play_sfx, server_now, deadline_at, timer_generation)
+end
+
+function ante_timer_runtime.handle_start_ante_timer(time, server_now, deadline_at, timer_generation, skip_shared_route)
+	return handle_ante_timer_event(
+		"START_ANTE_TIMER", TIMER_STARTED, PLAY_TIMER_SFX, "buffer_runtime_start_ante_timer",
+		time, server_now, deadline_at, timer_generation, skip_shared_route
+	)
 end
 
 function ante_timer_runtime.handle_pause_ante_timer(time, server_now, deadline_at, timer_generation, skip_shared_route)
-	local router = MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.route_shared_event
-	if router and not skip_shared_route then
-		return router("PAUSE_ANTE_TIMER", {
-			time = time, serverNow = server_now, deadlineAt = deadline_at, timerGeneration = timer_generation,
-			local_timer = MP.timer_is_local and MP.timer_is_local() or false,
-		}, function()
-			ante_timer_runtime.handle_pause_ante_timer(time, server_now, deadline_at, timer_generation, true)
-		end)
-	end
-	if
-		MP.RESUME
-		and MP.RESUME.buffer_runtime_pause_ante_timer
-		and MP.RESUME.buffer_runtime_pause_ante_timer(time, server_now, deadline_at, timer_generation)
-	then
-		return
-	end
-
-	if MP.timer_is_local and MP.timer_is_local() then
-		ante_timer_runtime.apply_local_signal(TIMER_PAUSED, false, SKIP_TIMER_SFX)
-		return
-	end
-
-	ante_timer_runtime.pause(time, server_now, deadline_at, timer_generation)
+	return handle_ante_timer_event(
+		"PAUSE_ANTE_TIMER", TIMER_PAUSED, SKIP_TIMER_SFX, "buffer_runtime_pause_ante_timer",
+		time, server_now, deadline_at, timer_generation, skip_shared_route
+	)
 end
 
 local function get_effective_pvp_scores()

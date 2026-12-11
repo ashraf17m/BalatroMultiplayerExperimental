@@ -74,6 +74,50 @@ function ui_state_store.get_player_list_runtime()
 	return runtime.player_list
 end
 
+function ui_state_store.reset_player_list_runtime(options)
+	local runtime = ui_state_store.get_runtime_store()
+	local player_list = runtime and runtime.player_list or nil
+	if not player_list then
+		return
+	end
+
+	if not (options and options.keep_overlay) then
+		if player_list.ui then
+			if not player_list.ui.REMOVED and type(player_list.ui.remove) == "function" then
+				pcall(player_list.ui.remove, player_list.ui)
+			end
+			player_list.ui = nil
+		end
+		if type(player_list.ui_boxes) == "table" then
+			for _, box in ipairs(player_list.ui_boxes) do
+				if box and not box.REMOVED and type(box.remove) == "function" then
+					pcall(box.remove, box)
+				end
+			end
+			player_list.ui_boxes = nil
+		end
+		player_list.ui_signature = nil
+		player_list.ui_mode = nil
+		player_list.ui_major = nil
+		player_list.hud_is_standings = nil
+	end
+
+	player_list.player_standings_scores = nil
+	player_list.average_standings_scores = nil
+	player_list.team_standings_scores = nil
+	player_list.player_standings_lives = nil
+	player_list.player_standings_hands = nil
+	player_list.team_standings_lives = nil
+	player_list.team_standings_hands = nil
+	player_list.average_standings_hands = nil
+	player_list.ffa_standings = { scroll_index = 1 }
+	player_list.full_standings_page = 1
+	player_list.full_standings_page_count = 1
+	player_list.teams_standings = { scroll_index = 1 }
+	player_list.full_teams_standings_page = 1
+	player_list.full_teams_standings_page_count = 1
+end
+
 local state_store_api_methods = {
 	"get_runtime_store",
 	"get_lobby_overlay_runtime",
@@ -81,6 +125,7 @@ local state_store_api_methods = {
 	"get_lobby_session_runtime",
 	"close_active_overlay_menu",
 	"get_player_list_runtime",
+	"reset_player_list_runtime",
 }
 
 local refresh_api_methods = {

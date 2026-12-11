@@ -24,14 +24,6 @@ local function network_event(id, route, coverage, effect, source, state_groups, 
 	})
 end
 
-local function derived_event(id, source, state_groups, hud, effect)
-	add({
-		id = id, origin = "engine", effect = effect or "simulation", coverage = "derived",
-		source = source, boundary = "observed_within_parent_then_settled",
-		state_groups = state_groups, hud = hud or "unchanged", checkpoint = "with_parent",
-	})
-end
-
 local function snapshot_event(id, source, state_groups, hud, route, all_state)
 	add({
 		id = id, origin = route and "network" or "snapshot", effect = "control",
@@ -74,19 +66,22 @@ add({
 	checkpoint = "with_parent",
 })
 
--- Blind/round coordination and the PvP outcome. Left derived: journaling risks
--- double-applying a transition already captured by the recorded local decisions
--- (select_blind/skip_blind) and round resolution. END_PVP's playback handler also
--- applies lives that the live recording client receives separately via PLAYER_INFO.
-network_event("END_PVP", "match:endPvp", "derived", "multiplayer", "handle_end_pvp / end_current_pvp_runtime", { "round_resolution", "teams", "participants", "timers", "match_outcome" }, "round_eval", "observed_within_parent_then_settled")
-network_event("COOP_BLIND_START", "match:startBlind", "derived", "multiplayer", "handle_start_blind", { "phase_transitions", "round_structure", "blind_state", "teams", "timers" }, "selecting_hand", "observed_within_parent_then_settled")
-network_event("END_COOP_BLIND", "match:endCoopBlind", "derived", "multiplayer", "handle_end_coop_blind", { "round_resolution", "blind_state", "teams", "match_outcome" }, "round_eval", "observed_within_parent_then_settled")
-network_event("COOP_BOSS_BLIND", "match:coopBossBlind", "derived", "multiplayer", "handle_coop_boss_blind", { "blind_state", "round_structure", "rng_and_pools" }, "blind_select", "observed_within_parent_then_settled")
-network_event("TEAM_SKIP_BLIND", "team:skipBlind", "derived", "multiplayer", "handle_team_skip_blind", { "round_structure", "tags_vouchers", "timers", "teams" }, "blind_select", "observed_within_parent_then_settled")
+-- Blind/round coordination and the PvP outcome. Left derived for the journal:
+-- offline replay re-derives them from the recorded local decisions and round
+-- resolution. Live spectators still receive them as unnumbered shared events
+-- (see STREAMABLE_DERIVED_OUTCOMES in action_recorder.lua) so the watched seat's
+-- round results apply in real time. Lives are never inferred: they arrive via
+-- the recorded ENEMY_INFO / PLAYER_INFO state events.
+network_event("END_PVP", "match:endPvp", "recorded", "multiplayer", "handle_end_pvp / end_current_pvp_runtime", { "round_resolution", "teams", "participants", "timers", "match_outcome" }, "round_eval", "observed_within_parent_then_settled")
+network_event("COOP_BLIND_START", "match:startBlind", "recorded", "multiplayer", "handle_start_blind", { "phase_transitions", "round_structure", "blind_state", "teams", "timers" }, "selecting_hand", "observed_within_parent_then_settled")
+network_event("END_COOP_BLIND", "match:endCoopBlind", "recorded", "multiplayer", "handle_end_coop_blind", { "round_resolution", "blind_state", "teams", "match_outcome" }, "round_eval", "observed_within_parent_then_settled")
+network_event("COOP_BOSS_BLIND", "match:coopBossBlind", "recorded", "multiplayer", "handle_coop_boss_blind", { "blind_state", "round_structure", "rng_and_pools" }, "blind_select", "observed_within_parent_then_settled")
+network_event("TEAM_SKIP_BLIND", "team:skipBlind", "recorded", "multiplayer", "handle_team_skip_blind", { "round_structure", "tags_vouchers", "timers", "teams" }, "blind_select", "observed_within_parent_then_settled")
 
 -- Cross-seat and server-authoritative state. No local decision reproduces it in
 -- offline replay and each handler converges to the authoritative value, so these
--- are journaled as inputs. Recorded network events never stream to live spectators.
+-- are journaled as inputs AND streamed to live spectators: spectating means
+-- receiving the watched seat's complete input stream, other seats included.
 network_event("ENEMY_INFO", "match:enemyInfo", "recorded", "multiplayer", "handle_enemy_info / STATE_APPLY.enemy_info", { "participants", "teams", "scoring" }, "derived")
 network_event("PLAYER_INFO", "match:playerInfo", "recorded", "multiplayer", "handle_player_info / STATE_APPLY.player_info", { "participants", "teams", "round_resolution", "match_outcome" }, "unchanged")
 network_event("MONEY_UPDATE", "team:moneyUpdate", "recorded", "multiplayer", "handle_money_update / STATE_APPLY.money_update", { "economy", "teams", "participants" }, "unchanged")
@@ -100,20 +95,21 @@ network_event("PAUSE_ANTE_TIMER", "match:pauseAnteTimer", "recorded", "multiplay
 -- Match initialization is represented by START_RUN plus its exact initial snapshot.
 network_event("MATCH_START", "match:startGame", "derived", "control", "handle_start_game / start_match_runtime", { "run_identity", "content_definitions", "teams", "participants" }, "run_start", "initial_snapshot_then_run_initialized")
 
--- Effects of a recorded choice on another seat. Simulating that seat produces them.
-network_event("SPEEDRUN", "match:speedrun", "derived", "simulation", "handle_speedrun / calculate_context(mp_speedrun)", { "multiplayer_effects", "consumables", "rng_and_pools" }, "unchanged", "observed_within_parent_then_settled")
+-- Cross-seat effects delivered over the network that cannot be derived from local
+-- inputs alone during single-seat offline replay.
+network_event("SPEEDRUN", "match:speedrun", "recorded", "simulation", "handle_speedrun / calculate_context(mp_speedrun)", { "multiplayer_effects", "consumables", "rng_and_pools" }, "unchanged", "network_applied_then_settled")
 network_event("ENDGAME_WIN", "endgame:win", "derived", "control", "handle_win_game", { "match_outcome", "participants", "phase_transitions" }, "game_win", "observed_within_parent_then_settled")
 network_event("ENDGAME_ALONE", "endgame:alone", "derived", "control", "handle_alone_game", { "match_outcome", "participants", "phase_transitions" }, "game_over", "observed_within_parent_then_settled")
 network_event("ENDGAME_LOSE", "endgame:lose", "derived", "control", "handle_lose_game", { "match_outcome", "participants", "phase_transitions" }, "game_over", "observed_within_parent_then_settled")
-network_event("PHANTOM_ADD", "feature:sendPhantom", "derived", "simulation", "handle_send_phantom", { "shared_cards", "card_identity", "jokers", "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
-network_event("PHANTOM_REMOVE", "feature:removePhantom", "derived", "simulation", "handle_remove_phantom", { "shared_cards", "card_identity", "jokers", "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
-network_event("ASTEROID", "feature:asteroid", "derived", "simulation", "handle_asteroid / UpgradeMod.action_asteroid", { "hand_levels", "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
-network_event("LETS_GO_GAMBLING", "feature:letsGoGamblingNemesis", "derived", "simulation", "handle_lets_go_gambling_nemesis", { "economy", "multiplayer_effects", "shared_cards" }, "unchanged", "observed_within_parent_then_settled")
-network_event("EAT_PIZZA", "feature:eatPizza", "derived", "simulation", "handle_eat_pizza", { "round_resolution", "round_structure", "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
-network_event("SOLD_JOKER", "feature:soldJoker", "derived", "multiplayer", "handle_sold_joker", { "participants", "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
-network_event("SPENT_LAST_SHOP", "feature:spentLastShop", "derived", "multiplayer", "handle_spent_last_shop", { "participants", "economy", "multiplayer_effects" }, "shop", "observed_within_parent_then_settled")
-network_event("MAGNET_REQUEST", "feature:magnet", "derived", "simulation", "handle_magnet", { "jokers", "rng_and_pools", "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
-network_event("MAGNET_RESPONSE", "feature:magnetResponse", "derived", "simulation", "handle_magnet_response", { "jokers", "card_identity", "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
+network_event("PHANTOM_ADD", "feature:sendPhantom", "recorded", "simulation", "handle_send_phantom", { "shared_cards", "card_identity", "jokers", "multiplayer_effects" }, "unchanged", "network_applied_then_settled")
+network_event("PHANTOM_REMOVE", "feature:removePhantom", "recorded", "simulation", "handle_remove_phantom", { "shared_cards", "card_identity", "jokers", "multiplayer_effects" }, "unchanged", "network_applied_then_settled")
+network_event("ASTEROID", "feature:asteroid", "recorded", "simulation", "handle_asteroid / UpgradeMod.action_asteroid", { "hand_levels", "multiplayer_effects" }, "unchanged", "network_applied_then_settled")
+network_event("LETS_GO_GAMBLING", "feature:letsGoGamblingNemesis", "recorded", "simulation", "handle_lets_go_gambling_nemesis", { "economy", "multiplayer_effects", "shared_cards" }, "unchanged", "network_applied_then_settled")
+network_event("EAT_PIZZA", "feature:eatPizza", "recorded", "simulation", "handle_eat_pizza", { "round_resolution", "round_structure", "multiplayer_effects" }, "unchanged", "network_applied_then_settled")
+network_event("SOLD_JOKER", "feature:soldJoker", "recorded", "multiplayer", "handle_sold_joker", { "participants", "multiplayer_effects" }, "unchanged", "network_applied_then_settled")
+network_event("SPENT_LAST_SHOP", "feature:spentLastShop", "recorded", "multiplayer", "handle_spent_last_shop", { "participants", "economy", "multiplayer_effects" }, "shop", "network_applied_then_settled")
+network_event("MAGNET_REQUEST", "feature:magnet", "recorded", "simulation", "handle_magnet", { "jokers", "rng_and_pools", "multiplayer_effects" }, "unchanged", "network_applied_then_settled")
+network_event("MAGNET_RESPONSE", "feature:magnetResponse", "recorded", "simulation", "handle_magnet_response", { "jokers", "card_identity", "multiplayer_effects" }, "unchanged", "network_applied_then_settled")
 network_event("MODDED_ACTION", "feature:moddedAction", "adapter_required", "simulation", "handle_modded_action / MP.MOD_ACTIONS", { "mod_adapters" }, "derived", "registered_adapter_applied_then_settled")
 
 network_event("JIMBO_APPEAR", "feature:jimboAppear", "derived", "presentation", "handle_jimbo_appear", { "multiplayer_effects" }, "unchanged", "observed_within_parent_then_settled")
@@ -124,90 +120,47 @@ network_event("JIMBO_REMOVE", "feature:jimboRemove", "derived", "presentation", 
 network_event("PARTICIPANT_DISCONNECTED", "lobby:enemyDisconnected", "recorded", "control", "handle_enemy_disconnected", { "participants", "teams", "timers", "match_outcome" }, "derived")
 network_event("PARTICIPANT_RECONNECTED", "lobby:enemyReconnected", "recorded", "control", "handle_enemy_reconnected", { "participants", "teams", "timers" }, "derived")
 
--- Engine effects derived from accepted actions. They are verification boundaries,
--- not extra player inputs; recording them again would duplicate the simulation.
-derived_event("HAND_SCORING_STARTED", "play_cards_from_highlighted / evaluate_play", { "phase_transitions", "scoring", "playing_cards", "card_areas" }, "scoring_hand")
-derived_event("HAND_SCORE_SETTLED", "MP.ACTIONS.play_hand / scoring event chain", { "scoring", "teams", "participants", "round_resolution", "hand_levels" }, "scoring_hand")
-derived_event("CARDS_DRAWN", "Game:update_draw_to_hand / SMODS.draw_cards", { "playing_cards", "card_areas", "round_resolution", "rng_and_pools" }, "drawing_hand")
-derived_event("FORCED_DISCARD", "Boss/card effects calling discard_cards_from_highlighted(nil, ...)", { "playing_cards", "card_areas", "round_resolution", "rng_and_pools" }, "drawing_hand")
-derived_event("ROUND_RESOLUTION_STARTED", "G.FUNCS.evaluate_round", { "phase_transitions", "round_resolution", "blind_state", "scoring", "economy" }, "round_eval")
-derived_event("ROUND_WON", "Blind:defeat / evaluate_round", { "round_resolution", "blind_state", "economy", "round_structure" }, "round_eval")
-derived_event("ROUND_LOST", "evaluate_round / fail_round / match life domain", { "round_resolution", "participants", "teams", "match_outcome" }, "round_eval")
-derived_event("DECK_OUT_RESOLUTION", "cooperative deck-out resolution / final-hand draw", { "round_resolution", "playing_cards", "card_areas", "teams" }, "scoring_hand")
-derived_event("ZERO_HAND_RESOLUTION", "evaluate_round with zero hands remaining", { "round_resolution", "blind_state", "scoring" }, "round_eval")
-derived_event("LIFE_CHANGED", "PLAYER_INFO / PvP and round-loss domain transitions", { "participants", "teams", "match_outcome", "round_resolution" }, "unchanged", "multiplayer")
-derived_event("TIMER_EXPIRED", "fail_timer / fail_pvp_timer followed by authoritative outcome", { "timers", "round_resolution", "match_outcome" }, "derived", "multiplayer")
-derived_event("TIMER_SKIP_BONUS_APPLIED", "skip_blind / apply_skip_for_ante", { "timers", "tags_vouchers", "round_structure" }, "blind_select", "multiplayer")
-derived_event("CARD_CREATED", "create_card / Card:add_to_deck", { "card_identity", "playing_cards", "jokers", "consumables", "card_areas", "rng_and_pools" }, "unchanged")
-derived_event("CARD_DESTROYED", "Card:remove / Card:start_dissolve", { "card_identity", "playing_cards", "jokers", "consumables", "shared_cards", "card_areas" }, "unchanged")
-derived_event("CARD_AREA_TRANSFER", "CardArea:emplace / remove_card", { "card_identity", "card_areas", "playing_cards" }, "unchanged")
-derived_event("BOSS_DISABLED", "Blind:disable", { "blind_state", "playing_cards", "jokers" }, "scoring_hand")
-derived_event("BOSS_DEBUFF_REFRESHED", "Blind:set_blind / Blind:debuff_card", { "blind_state", "playing_cards", "jokers" }, "scoring_hand")
-derived_event("RANDOM_ROUND_SELECTION", "new_round / reset_blind / current_round random selectors", { "round_structure", "round_resolution", "rng_and_pools" }, "unchanged")
-derived_event("HAND_LEVEL_CHANGED", "level_up_hand / SMODS.upgrade_poker_hands", { "hand_levels", "scoring", "rng_and_pools" }, "unchanged")
-derived_event("ECONOMY_SETTLED", "ease_dollars / ease_discard / purchase and reward chains", { "economy", "round_resolution", "shop" }, "unchanged")
-derived_event("TAG_ACQUIRED", "add_tag / Tag:apply_to_run", { "tags_vouchers", "round_structure" }, "blind_select")
-derived_event("TAG_TRIGGERED", "Tag:yep / Tag:apply_to_run", { "tags_vouchers", "shop", "packs", "economy", "rng_and_pools" }, "derived")
-derived_event("TAG_CONSUMED", "Tag:remove / Tag:remove_from_game", { "tags_vouchers" }, "unchanged")
-derived_event("SHOP_ENTERED", "Game:update_shop", { "phase_transitions", "shop", "economy", "tags_vouchers" }, "shop")
-derived_event("SHOP_GENERATED", "create_card_for_shop / voucher and booster generation", { "shop", "card_identity", "rng_and_pools" }, "shop")
-derived_event("SHOP_EXITED", "G.FUNCS.toggle_shop", { "phase_transitions", "shop", "round_structure" }, "blind_select")
-derived_event("PACK_OPENED", "Card:open / SMODS.Booster.update_pack", { "phase_transitions", "packs", "rng_and_pools" }, "pack")
-derived_event("PACK_CLOSED", "end_consumeable / skip_booster", { "phase_transitions", "packs", "shop" }, "derived")
-derived_event("VOUCHER_REDEEMED", "Card:redeem / voucher purchase chain", { "tags_vouchers", "shop", "economy", "card_areas" }, "shop")
-derived_event("CAPACITY_CHANGED", "CardArea card-limit and hand-size updates", { "card_areas", "round_structure", "round_resolution" }, "unchanged")
-derived_event("PHASE_CHANGED", "Game state dispatch and state-completion boundaries", { "phase_transitions" }, "derived", "control")
-
 -- Snapshots are recovery/seek inputs, never substitutes for missing timeline events.
-snapshot_event("STATE_CHECKPOINT", "RECORDER.capture_live_board_state / future canonical serializer", nil, "derived", nil, true)
+snapshot_event("STATE_CHECKPOINT", "MP.CANONICAL_STATE", nil, "derived", nil, true)
 snapshot_event("MATCH_CONTENT_SNAPSHOT", "run initialization and content manifest capture", { "run_identity", "content_definitions", "rng_and_pools", "mod_adapters" }, "run_start")
 snapshot_event("TEAM_ASSIGNMENT_CHANGED", "handle_lobby_player_team", { "participants", "teams" }, "derived", "lobby:playerTeam")
-snapshot_event("NEMESIS_ASSIGNMENTS_CHANGED", "handle_lobby_nemesis_assignments", { "participants", "teams", "multiplayer_effects" }, "derived", "lobby:nemesisAssignments")
+network_event("NEMESIS_ASSIGNMENTS_CHANGED", "lobby:nemesisAssignments", "recorded", "multiplayer", "handle_lobby_nemesis_assignments", { "participants", "teams", "multiplayer_effects" }, "derived")
 snapshot_event("LOBBY_OPTIONS_CHANGED", "handle_lobby_options (including mid-match updates)", { "run_identity", "teams", "timers", "economy" }, "derived", "lobby:options")
 snapshot_event("LOBBY_TYPE_CHANGED", "handle_lobby_type_changed", { "participants", "teams", "run_identity" }, "derived", "lobby:typeChanged")
 
--- Explicit non-gameplay exclusions. Their reasons are audited just like routes.
-local function exclude_route(route, reason)
-	add({
-		id = "EXCLUDED_" .. string.upper(string.gsub(route, "[^%w]+", "_")),
-		origin = "transport", effect = "control", coverage = "excluded",
-		route = route, source = "network route audit", reason = reason,
-	})
+-- Per-event readiness class, consumed by the executor's readiness module
+-- (replay_contract/readiness.lua) instead of hardcoded exception lists:
+--   presentation     -> never gated (HUD-only projection, applies on arrival)
+--   idle_hand        -> may apply while a server-resolved blind idles in HAND_PLAYED
+--   phase_transition -> the recorded transition OUT of HAND_PLAYED idle
+--   stable (default) -> requires a stable engine boundary; blocked during HAND_PLAYED
+--                       idle unless a phase_transition is at the queue head
+local READINESS_CLASSES = {
+	ENEMY_INFO = "presentation",
+	ENEMY_LOCATION = "presentation",
+	SOLD_JOKER = "presentation",
+	SPENT_LAST_SHOP = "presentation",
+	PLAYER_INFO = "idle_hand",
+	MONEY_UPDATE = "idle_hand",
+	TEAM_CARD_SYNC = "idle_hand",
+	TEAM_HAND_LEVEL_SYNC = "idle_hand",
+	START_ANTE_TIMER = "idle_hand",
+	PAUSE_ANTE_TIMER = "idle_hand",
+	PHANTOM_ADD = "idle_hand",
+	PHANTOM_REMOVE = "idle_hand",
+	ASTEROID = "idle_hand",
+	LETS_GO_GAMBLING = "idle_hand",
+	EAT_PIZZA = "idle_hand",
+	SPEEDRUN = "idle_hand",
+	MAGNET_REQUEST = "idle_hand",
+	MAGNET_RESPONSE = "idle_hand",
+	END_PVP = "phase_transition",
+	CASH_OUT = "phase_transition",
+	END_COOP_BLIND = "phase_transition",
+}
+for _, entry in ipairs(events) do
+	entry.readiness = READINESS_CLASSES[entry.id] or "stable"
 end
-
-local function exclude_routes(routes, reason)
-	for _, route in ipairs(routes) do exclude_route(route, reason) end
-end
-
-exclude_routes({ "system:connected", "system:requestVersion", "system:error" }, "Connection/version handshake; no simulation mutation.")
-exclude_routes({
-	"lobby:joined", "lobby:rejoined", "lobby:snapshot", "lobby:list",
-	"lobby:joinRequest", "lobby:joinPending", "lobby:joinRejected", "lobby:joinRequestClosed",
-	"lobby:playerJoined", "lobby:playerUpdated", "lobby:playerLeft", "lobby:kicked",
-}, "Lobby/session membership and discovery control; match-relevant state has a separate registered event or snapshot.")
-exclude_routes({
-	"endgame:getEndGameJokers", "endgame:receiveEndGameJokers",
-	"endgame:getNemesisDeck", "endgame:receiveNemesisDeck",
-	"endgame:getEndGameSummary", "endgame:receiveEndGameSummary",
-}, "Post-match query/response data for end screens; it does not advance the recorded simulation.")
-exclude_routes({
-	"endgame:spectatorEnd", "feature:spectatorActionStream", "feature:spectatorHistory",
-	"feature:spectatorRequestSnapshot", "feature:spectatorReceiveSnapshot",
-	"feature:spectatorWatchTarget", "feature:spectatorProvideSnapshot",
-	"feature:spectatorSetRole", "feature:matchReplayCheckpoint",
-}, "Replay/spectator transport or viewer control; not a new gameplay event in the source match.")
-exclude_routes({ "coopSave:vote", "coopSave:start" }, "Co-op save restoration starts from an exact saved snapshot rather than replaying lobby votes.")
-exclude_routes({ "local:disconnected", "local:reconnecting", "local:error", "local:keepAlive", "local:keepAliveAck" }, "Local transport lifecycle; connection health is not a Balatro action.")
-
-local function exclude_engine(id, reason)
-	add({
-		id = id, origin = "engine", effect = "presentation", coverage = "excluded",
-		source = "Balatro presentation loop", reason = reason,
-	})
-end
-exclude_engine("EXCLUDED_POINTER_HOVER", "Hover and focus are viewer-local presentation with no gameplay effect.")
-exclude_engine("EXCLUDED_CARD_TILT", "Ordinary tilt, easing and idle motion are regenerated by the viewer.")
-exclude_engine("EXCLUDED_FRAME_UPDATES", "Per-frame rendering is not recorded; only accepted actions and stable outcomes enter the journal.")
 
 MP.REPLAY_CONTRACT.EVENTS = events
 return events

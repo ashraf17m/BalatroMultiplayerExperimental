@@ -80,16 +80,6 @@ return {
 					"{C:inactive}（目前{C:mult}+#2#{C:inactive}倍率）",
 				},
 			},
-			j_mp_magnet = {
-				name = "磁铁",
-				text = {
-					"{C:attention}#1#{}回合之后，",
-					"售出此卡牌即可{C:attention}复制{}",
-					"你的{X:purple,C:white}宿敌{}所拥有的",
-					"最高价值的{C:attention}小丑牌{}",
-					"{C:inactive}（当前{C:attention}#2#{C:inactive}/#3#回合）",
-				},
-			},
 			j_mp_pizza = {
 				name = "披萨",
 				text = {
@@ -329,9 +319,6 @@ return {
 			k_showdown_description = "前两个底注之后，每个盲注都是宿敌盲注。次玩法会给你充足备战的时间",
 			k_survival = "生存",
 			k_survival_description = "击败最远的盲注的玩家获胜。 无宿敌盲注. 此玩法会考研你逐步构建出最高分经典牌型的能力",
-			k_weekly = "Weekly",
-			k_weekly_description = "一个每周或每两周就会更新一次的特殊规则集。我想你就得自己去发现它到底是什么~ \n目前：",
-			k_weekly_smallworld = "小世界",
 			k_oops_ex = "没有！",
 			k_asteroids = "小行星",
 			k_amount_short = "数量",
@@ -345,9 +332,6 @@ return {
 			k_the_order_credit = "*感谢 @MathIsFun_",
 			k_the_order_integration_desc = "此修复会令牌制造过程不受底注影响，以及导致每一个稀有度或类型都使用同样聚合",
 			k_requires_restart = "*重启生效",
-			k_new_weekly_ruleset = "新的每周规则集已被推出！",
-			k_currently_colon = "目前: ",
-			k_sync_locally = "本地同步（会重启游戏）",
 			k_bans = "禁用",
 			k_reworks = "修改",
 			k_ruleset_disabled_the_order_required = "需要 The Order",

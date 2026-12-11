@@ -13,12 +13,23 @@ local function is_player_match_active(player)
 	return not not player.is_in_match
 end
 
+local function resolve_self_player_id()
+	if MP.get_self_player_id then
+		return MP.get_self_player_id()
+	end
+	local replay = MP.REPLAY
+	if replay and replay.is_playing and replay.viewpoint_player_id ~= nil then
+		return replay.viewpoint_player_id
+	end
+	return (G and G.MP_ID or nil)
+end
+
 local function is_lobby_opponent_player(player, opts)
 	if not MP.LOBBY or not MP.LOBBY.players then
 		return false
 	end
 
-	if not player or player.id == nil or player.id == (G and G.MP_ID or nil) then
+	if not player or player.id == nil or player.id == resolve_self_player_id() then
 		return false
 	end
 
@@ -66,8 +77,9 @@ function OPPONENTS.get_active_lobby_players()
 end
 
 local function get_nemesis_player_id()
+	local is_replay = MP.REPLAY and MP.REPLAY.is_playing
 	local spec = MP.SPECTATOR
-	if spec and spec.is_spectating and spec.target_player_id and MP.LOBBY and MP.LOBBY.players then
+	if not is_replay and spec and spec.is_spectating and spec.target_player_id and MP.LOBBY and MP.LOBBY.players then
 		for _, player in ipairs(MP.LOBBY.players) do
 			if player.id == spec.target_player_id and player.nemesis_player_id then
 				return player.nemesis_player_id
@@ -100,7 +112,8 @@ function OPPONENTS.get_nemesis_lobby_player()
 		return nil
 	end
 
-	local spectating = MP.SPECTATOR and MP.SPECTATOR.is_spectating
+	local is_replay = MP.REPLAY and MP.REPLAY.is_playing
+	local spectating = not is_replay and MP.SPECTATOR and MP.SPECTATOR.is_spectating
 	for _, player in ipairs(MP.LOBBY.players) do
 		if player.id == nemesis_player_id then
 			if spectating or is_lobby_opponent_player(player) then

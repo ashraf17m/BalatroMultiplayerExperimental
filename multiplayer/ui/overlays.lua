@@ -67,17 +67,8 @@ end
 
 local UPDATE_DOCS_URL = "https://balatromp.com/docs/getting-started/installation"
 
-local function create_column(config, nodes)
-	return { n = G.UIT.C, config = config or {}, nodes = nodes or {} }
-end
-
-local function create_blank(width, height)
-	return { n = G.UIT.B, config = { w = width or 0.1, h = height or 0.1 } }
-end
-
 local function text_node(text, scale, colour, extra)
 	extra = extra or {}
-	extra.text = text
 	extra.scale = scale
 	extra.colour = colour
 	return MP.UI.UTILS.create_text_node(text, extra)
@@ -91,9 +82,9 @@ end
 local function create_mismatch_row(mismatch)
 	return MP.UI.UTILS.create_row({ align = "cm", padding = 0.08 }, {
 		text_node(tostring(mismatch.mod or "Mod") .. " -", 0.4, G.C.UI.TEXT_LIGHT, { maxw = 2.6 }),
-		create_blank(0.18, 0.1),
+		{ n = G.UIT.B, config = { w = 0.18, h = 0.1 } },
 		text_node("Host: " .. tostring(mismatch.our or "?"), 0.35, G.C.BLUE, { maxw = 3.2 }),
-		create_blank(0.2, 0.1),
+		{ n = G.UIT.B, config = { w = 0.2, h = 0.1 } },
 		text_node(mismatch_player_name(mismatch) .. ": " .. tostring(mismatch.their or "?"), 0.35, G.C.ORANGE, { maxw = 3.8 }),
 	})
 end
@@ -127,7 +118,7 @@ local function build_version_mismatch_modal(mismatches)
 			scale = 0.5,
 			col = true,
 		}),
-		create_blank(0.25, 0.1),
+		{ n = G.UIT.B, config = { w = 0.25, h = 0.1 } },
 		UIBox_button({
 			label = { "Continue anyway" },
 			button = "exit_overlay_menu",
@@ -142,7 +133,7 @@ local function build_version_mismatch_modal(mismatches)
 		definition = create_UIBox_generic_options({
 			no_back = true,
 			contents = {
-				create_column({ align = "cm", padding = 0.15 }, rows),
+				MP.UI.UTILS.create_column({ align = "cm", padding = 0.15 }, rows),
 			},
 		}),
 	})
@@ -174,14 +165,13 @@ function MP.UI.show_version_mismatch_if_needed()
 	return true
 end
 
-if MP.HOOKS and MP.HOOKS.register_method_hook then
-	MP.HOOKS.register_method_hook(Game, "Game", "update", "mp.ui.version_mismatch_warning", {
-		after = function()
-			if not (MP.LOBBY and MP.LOBBY.code and MP.LOBBY.is_host) then return end
-			if G.STAGE ~= G.STAGES.MAIN_MENU then return end
-			MP.UI.show_version_mismatch_if_needed()
-		end,
-	})
+if MP.GAME_UPDATE_CYCLE and MP.GAME_UPDATE_CYCLE.register_after then
+	MP.GAME_UPDATE_CYCLE.register_after("mp.ui.version_mismatch_warning", function()
+		if MP._version_mismatch_shown then return end
+		if not (MP.LOBBY and MP.LOBBY.code and MP.LOBBY.is_host) then return end
+		if not (G and G.STAGES and G.STAGE == G.STAGES.MAIN_MENU) then return end
+		MP.UI.show_version_mismatch_if_needed()
+	end, 70)
 end
 
 -- ============================================================================
@@ -734,7 +724,6 @@ end
 
 local mp_jimbo = nil
 local mp_jimbo_pos = nil
-local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 
 local APPLY_IMMEDIATELY = true
 local APPLY_SILENTLY = true

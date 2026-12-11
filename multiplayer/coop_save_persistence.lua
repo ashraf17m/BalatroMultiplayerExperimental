@@ -5,13 +5,8 @@ local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 
 local COOP_SAVES_FILENAME = "mp_coop_saves.jkr"
 
-local function get_profile_prefix()
-	local profile = (G and G.SETTINGS and G.SETTINGS["profile"] or 1)
-	return tostring(profile) .. "/"
-end
-
 function PERSISTENCE.get_save_path()
-	return get_profile_prefix() .. COOP_SAVES_FILENAME
+	return MP.UTILS.get_profile_prefix() .. COOP_SAVES_FILENAME
 end
 
 local copy_sequence = MP.UTILS.copy_sequence
@@ -38,7 +33,7 @@ local function normalize_save(save)
 end
 
 local function read_payload()
-	if not (BALATRO.read_saved_table and PERSISTENCE.get_save_path) then
+	if not BALATRO.read_saved_table then
 		return { version = 1, saves = {} }
 	end
 

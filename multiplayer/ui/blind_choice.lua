@@ -47,35 +47,19 @@ end
 local function build_blind_choice_animation(blind_choice_config, pvp_blind_key, is_pvp_blind, is_dual_pvp_boss)
 	local blind_atlas = (blind_choice_config and blind_choice_config.atlas) or "blind_chips"
 	local blind_pos = (blind_choice_config and blind_choice_config.pos) or { x = 0, y = 0 }
+	local make_chip = MP.UI.BlindChip.create_animated
 
 	if is_pvp_blind or is_dual_pvp_boss then
 		local pvp_blind = (G and G.P_BLINDS and G.P_BLINDS[pvp_blind_key]) or nil
-		local mp_atlas = BALATRO.get_animation_atlas("mp_player_blind_col") or BALATRO.get_animation_atlas("player_blind_col")
-		local animation = BALATRO.create_animated_sprite(0, 0, 1.4, 1.4, mp_atlas, pvp_blind and pvp_blind.pos or { x = 0, y = 22 })
-		animation:define_draw_steps({
-			{ shader = "dissolve", shadow_height = 0.05 },
-			{ shader = "dissolve" },
-		})
-
+		local animation = make_chip("mp_player_blind_col", pvp_blind and pvp_blind.pos or { x = 0, y = 22 }, 1.4)
 		if is_dual_pvp_boss then
-			local boss_atlas = BALATRO.get_animation_atlas(blind_atlas) or BALATRO.get_animation_atlas("blind_chips")
-			local boss_anim = BALATRO.create_animated_sprite(0, 0, 1.4, 1.4, boss_atlas, blind_pos)
-			boss_anim:define_draw_steps({
-				{ shader = "dissolve", shadow_height = 0.05 },
-				{ shader = "dissolve" },
-			})
+			local boss_anim = make_chip(blind_atlas, blind_pos, 1.4, { fallback_atlas = "blind_chips" })
 			return animation, boss_anim
 		end
-
 		return animation
 	end
 
-	local animation = BALATRO.create_animated_sprite(0, 0, 1.4, 1.4, BALATRO.get_animation_atlas(blind_atlas) or BALATRO.get_animation_atlas("player_blind_col"), blind_pos)
-	animation:define_draw_steps({
-		{ shader = "dissolve", shadow_height = 0.05 },
-		{ shader = "dissolve" },
-	})
-	return animation
+	return make_chip(blind_atlas, blind_pos, 1.4, { fallback_atlas = "player_blind_col" })
 end
 
 local function build_blind_name(blind_choice_config, is_pvp_blind)
@@ -281,8 +265,7 @@ function INTERNAL.is_teams_cooperative_row(row)
 end
 
 function INTERNAL.is_team_skip_ready_row(row)
-	return MP.LOBBY
-		and MP.LOBBY.code
+	return (MP.in_match_context and MP.in_match_context())
 		and (
 			MP.is_teams_mode()
 			or (MP.is_coop_lobby_type and MP.is_coop_lobby_type())
@@ -385,13 +368,15 @@ function INTERNAL.get_team_skip_ready_progress(row)
 		local is_vote_member = is_active and (use_coop_group or (player.team or 1) == self_team_id)
 		if is_vote_member then
 			total_count = total_count + 1
-			if player.id == (G and G.MP_ID or nil) then
+			local self_id = (MP.get_self_player_id and MP.get_self_player_id()) or (G and G.MP_ID or nil)
+			if player.id == self_id then
 				if MP.GAME and (MP.GAME.skip_ready_blind_row == row or MP.GAME.location == target_location) then
 					ready_count = ready_count + 1
 				end
 			else
 				local enemy = MP.GAME and MP.GAME.enemies and MP.GAME.enemies[player.id]
-				if enemy and enemy.raw_location == target_location then
+				local raw_location = (enemy and enemy.raw_location) or player.raw_location
+				if raw_location == target_location then
 					ready_count = ready_count + 1
 				end
 			end
@@ -533,7 +518,7 @@ local function is_current_skip_context(blind_row, ante)
 end
 
 function INTERNAL.finish_skip_blind()
-	if not MP.LOBBY.code then
+	if not (MP.in_match_context and MP.in_match_context()) then
 		return
 	end
 
@@ -692,15 +677,11 @@ local function create_centered_object_row(object)
 end
 
 local function create_text_node(text, scale, colour, shadow)
-	return {
-		n = G.UIT.T,
-		config = {
-			text = text,
-			scale = scale,
-			colour = colour,
-			shadow = shadow,
-		},
-	}
+	return MP.UI.UTILS.create_text_node(text, {
+		scale = scale,
+		colour = colour,
+		shadow = shadow,
+	})
 end
 
 local function create_pvp_blind_extras()
@@ -1142,7 +1123,7 @@ BALATRO.set_ui_function("blind_choice_handler", function(e)
 	end
 
 	local blind_on_deck = (G and G.GAME and G.GAME.blind_on_deck or nil)
-	if not MP.LOBBY.code or not e or not e.config or not blind_on_deck or e.config.ref_table.run_info then
+	if not ((MP.LOBBY and MP.LOBBY.code) or (MP.REPLAY and MP.REPLAY.is_playing)) or not e or not e.config or not blind_on_deck or e.config.ref_table.run_info then
 		return
 	end
 
@@ -1169,21 +1150,30 @@ BALATRO.set_ui_function("blind_choice_handler", function(e)
 	end
 
 	local is_ready = MP.GAME.skip_ready_blind_row == row
+	local ready_count, total_count = INTERNAL.get_team_skip_ready_progress(row)
 	button.config.one_press = false
 	button.config.colour = is_ready and G.C.GREEN or G.C.RED
-	if is_ready then
-		local ready_count, total_count = INTERNAL.get_team_skip_ready_progress(row)
+	if total_count > 0 and ready_count > 0 then
 		INTERNAL.set_ui_text(button.children[1], tostring(ready_count) .. "/" .. tostring(total_count))
 	else
 		INTERNAL.set_ui_text(button.children[1], localize("b_skip_blind"))
 	end
 	button.children[1].config.colour = G.C.UI.TEXT_LIGHT
-	tag.config.outline_colour = adjust_alpha(is_ready and G.C.GREEN or G.C.BLUE, 0.5)
+	tag.config.outline_colour = adjust_alpha(
+		(is_ready or (total_count > 0 and ready_count > 0)) and G.C.GREEN or G.C.BLUE,
+		0.5
+	)
 end)
 
 local can_play_ref = BALATRO.get_ui_function("can_play")
 BALATRO.set_ui_function("can_play", function(e)
-	if ((G and G.GAME and G.GAME.current_round and G.GAME.current_round.hands_left or nil) or 0) <= 0 then
+	local pvp_timer_expired = MP.GAME
+		and MP.GAME.timer_consumed
+		and MP.is_pvp_boss
+		and MP.is_pvp_boss()
+		and MP.is_layer_active
+		and MP.is_layer_active("pvp_timer")
+	if pvp_timer_expired or ((G and G.GAME and G.GAME.current_round and G.GAME.current_round.hands_left or nil) or 0) <= 0 then
 		e.config.colour = G.C.UI.BACKGROUND_INACTIVE
 		e.config.button = nil
 	else
@@ -1218,7 +1208,7 @@ BALATRO.set_ui_function("select_blind", function(e)
 	-- (single source of truth) when G.FUNCS.select_blind itself runs.
 
 	select_blind_ref(e)
-	if MP.LOBBY.code then
+	if MP.in_match_context and MP.in_match_context() then
 		local is_cooperative_blind = (teams_domain.is_cooperative_blind and teams_domain.is_cooperative_blind())
 			or (MP.is_coop_blind and MP.is_coop_blind())
 		if not is_cooperative_blind then
@@ -1275,7 +1265,7 @@ end
 
 ---@diagnostic disable-next-line: lowercase-global
 function create_UIBox_blind_choice(type, run_info)
-	if MP.LOBBY.code or (MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled()) then
+	if (MP.LOBBY and MP.LOBBY.code) or (MP.REPLAY and MP.REPLAY.is_playing) or (MP.is_all_boss_blinds_enabled and MP.is_all_boss_blinds_enabled()) then
 		type = type or "Small"
 		local should_touch_state = not (MP.BLIND_CHOICE_INTERNAL and MP.BLIND_CHOICE_INTERNAL.suppress_state_touch)
 		if should_touch_state and not run_info then

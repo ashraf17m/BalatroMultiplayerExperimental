@@ -4,7 +4,7 @@ if MP.PLATFORM.SMODS.has_found_mod("AntePreview") then
 	local predict_next_ante_ref = predict_next_ante
 	function predict_next_ante()
 		local predictions = predict_next_ante_ref()
-		if MP.LOBBY.code then
+		if MP.in_match_context and MP.in_match_context() then
 			local preview_ante = ((G.GAME and G.GAME.round_resets and G.GAME.round_resets.ante) or 0) + 1
 			local mp_small_choice, mp_big_choice, mp_boss_choice =
 				teams_domain.resolve_lobby_blinds_for_ante(preview_ante)

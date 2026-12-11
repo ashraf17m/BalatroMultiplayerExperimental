@@ -3,7 +3,6 @@ local bootstrap_map = platform_loader and platform_loader.BOOTSTRAP_MAP or nil
 
 local NETWORK_RUNTIME_FILES = bootstrap_map and bootstrap_map.NETWORK_RUNTIME_FILES or {}
 local NETWORK_DISPATCH_FILES = bootstrap_map and bootstrap_map.NETWORK_DISPATCH_FILES or {}
-local NETWORK_SENDER_FILES = bootstrap_map and bootstrap_map.NETWORK_SENDER_FILES or {}
 local OBJECT_DIRECTORIES = bootstrap_map and bootstrap_map.OBJECT_DIRECTORIES or {}
 local CORE_RUNTIME_FILES = bootstrap_map and bootstrap_map.CORE_RUNTIME_FILES or {}
 local RULESET_LAYER_DIRECTORIES = bootstrap_map and bootstrap_map.RULESET_LAYER_DIRECTORIES or {}
@@ -142,7 +141,7 @@ local initialize_lobby_defaults = function()
 	if not (lobby_domain and lobby_domain.reset_config and match_domain and match_domain.reset_state) then
 		return false
 	end
-	if not MP.UTILS or not MP.UTILS.get_username or not MP.UTILS.get_blind_col or not MP.UTILS.get_weekly then
+	if not MP.UTILS or not MP.UTILS.get_username or not MP.UTILS.get_blind_col then
 		return false
 	end
 
@@ -151,8 +150,6 @@ local initialize_lobby_defaults = function()
 
 	MP.LOBBY.client.username = MP.UTILS.get_username()
 	MP.LOBBY.client.blind_col = MP.UTILS.get_blind_col()
-
-	MP.LOBBY.config.weekly = MP.UTILS.get_weekly()
 	return true
 end
 
@@ -180,12 +177,6 @@ local verify_lovely_loaded = function()
 		end,
 	}))
 	return false
-end
-
-local load_weekly_ruleset = function()
-	if MP.LOBBY.config.weekly then
-		platform_loader.load_mod_file("rulesets/weeklies/" .. MP.LOBBY.config.weekly .. ".lua")
-	end
 end
 
 local TESTING_TOOL_FILES = {
@@ -219,7 +210,7 @@ local DIAGNOSTIC_TOOL_FILES = {
 }
 
 local load_testing_tools = function()
-	local enabled_by_config = platform_loader.get_config_value("testing_tools", true, MP) ~= false
+	local enabled_by_config = platform_loader.get_config_value("testing_tools", false, MP) == true
 	local enabled_by_env = MP.EXPERIMENTAL and MP.EXPERIMENTAL.testing_tools == true
 	if not (enabled_by_config or enabled_by_env) then
 		return true
@@ -263,17 +254,6 @@ local finalize_network_dispatch_routes = function()
 	end
 
 	MP.NETWORKING_INTERNAL.rebuild_action_routes()
-	-- Phase A is read-only: report contract defects and known coverage gaps,
-	-- but never prevent the existing mod from starting because of an audit.
-	local contract = MP.REPLAY_CONTRACT
-	if contract and contract.audit_runtime then
-		local ok, report = pcall(contract.audit_runtime, MP.NETWORKING_INTERNAL)
-		if ok and contract.report_runtime_audit then
-			contract.report_runtime_audit(report)
-		elseif not ok then
-			sendWarnMessage("Replay contract audit failed: " .. tostring(report), "REPLAY_CONTRACT")
-		end
-	end
 	return true
 end
 
@@ -359,13 +339,6 @@ local NETWORKING_DEFINITION_STEPS = {
 		fn = finalize_network_dispatch_routes,
 		failure_message = "Failed to finalize required multiplayer networking dispatch routes.",
 	},
-	{
-		kind = "files",
-		paths = NETWORK_SENDER_FILES,
-		label = "Networking send helpers",
-		options = { required = true },
-		failure_message = "Failed to load required multiplayer networking send helpers.",
-	},
 }
 
 local CONTENT_BOOTSTRAP_STEPS = {
@@ -407,7 +380,6 @@ local CONTENT_BOOTSTRAP_STEPS = {
 		options = { required = true },
 		failure_message = "Failed to load required multiplayer content adapter surfaces.",
 	},
-	{ kind = "side_effect", fn = load_weekly_ruleset },
 	{
 		kind = "dirs",
 		paths = OBJECT_DIRECTORIES,

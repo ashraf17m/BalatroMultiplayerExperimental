@@ -12,7 +12,10 @@ local SAVED_DIRECTORY = "saved"
 local ACTIONS_FILENAME = "actions.jsonl"
 local SETTLEMENTS_FILENAME = "settlements.jsonl"
 local INITIAL_SNAPSHOT_FILENAME = "initial.jkr"
+local END_GAME_FILENAME = "end_game.jkr"
 local REPLAY_MANIFEST_FILENAME = "replay.jkr"
+local TIMELINE_FILENAME = "timeline.jkr"
+local SEEK_BLOBS_FILENAME = "seek_blobs.bin"
 local MANIFEST_WRITE_INTERVAL = 50
 
 local active_recording = nil
@@ -42,11 +45,7 @@ local function balatro()
 	return MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 end
 
-local function trace_replay(event, fields)
-	if MP.UTILS and MP.UTILS.trace_gameplay then
-		MP.UTILS.trace_gameplay("replay", event, fields)
-	end
-end
+local trace_replay = (MP.UTILS and MP.UTILS.trace_replay) or function() end
 
 local function is_valid_id(id)
 	return type(id) == "string" and #id <= 100 and id:match("^[%w%-]+$") ~= nil
@@ -57,7 +56,20 @@ local function make_recording_id()
 	local process = tostring({}):gsub("[^%w]", "")
 	local elapsed = love and love.timer and love.timer.getTime and love.timer.getTime() or 0
 	local fraction = math.floor((elapsed % 1) * 1000000000)
-	return string.format("%d-%s-%s-%09d", os.time(), actor, process, fraction):sub(1, 100)
+	-- Time dominates the id so same-second recordings still sort chronologically
+	-- (the tie-break in latest_recording compares ids as strings).
+	return string.format("%d-%09d-%s-%s", os.time(), fraction, actor, process):sub(1, 100)
+end
+
+local function normalize_kind(kind)
+	if kind == "singleplayer" then
+		return "singleplayer"
+	end
+	return "multiplayer"
+end
+
+local function manifest_kind(manifest)
+	return normalize_kind(manifest and manifest.metadata and manifest.metadata.kind)
 end
 
 local function read_table(path)
@@ -86,8 +98,7 @@ local function ensure_directory(path)
 	if not (fs and fs.createDirectory) then
 		return false
 	end
-	local ok, result = pcall(fs.createDirectory, path)
-	return ok and result ~= false
+	return fs.createDirectory(path) ~= false
 end
 
 local function remove_tree(path)
@@ -95,32 +106,23 @@ local function remove_tree(path)
 	if not (fs and fs.getDirectoryItems and fs.getInfo and fs.remove) then
 		return false
 	end
-	local info_ok, info = pcall(fs.getInfo, path)
-	if not info_ok then
-		return false
-	end
+	local info = fs.getInfo(path)
 	if not info then
 		return true
 	end
 
 	local success = true
 	if info.type == "directory" then
-		local items_ok, items = pcall(fs.getDirectoryItems, path)
-		if not items_ok then
-			return false
-		end
-		for _, name in ipairs(items or {}) do
+		for _, name in ipairs(fs.getDirectoryItems(path) or {}) do
 			if not remove_tree(path .. "/" .. name) then
 				success = false
 			end
 		end
 	end
-	local remove_ok, removed = pcall(fs.remove, path)
-	if not remove_ok or removed == false then
+	if fs.remove(path) == false then
 		success = false
 	end
-	local check_ok, remaining = pcall(fs.getInfo, path)
-	return success and check_ok and not remaining
+	return success and not fs.getInfo(path)
 end
 
 local function directory_size(path)
@@ -128,20 +130,20 @@ local function directory_size(path)
 	if not (fs and fs.getInfo and fs.getDirectoryItems) then
 		return nil
 	end
-	local info_ok, info = pcall(fs.getInfo, path)
-	if not info_ok or not info or info.type ~= "directory" then
+	local info = fs.getInfo(path)
+	if not info or info.type ~= "directory" then
 		return nil
 	end
-	local items_ok, items = pcall(fs.getDirectoryItems, path)
-	if not items_ok or type(items) ~= "table" then
+	local items = fs.getDirectoryItems(path)
+	if type(items) ~= "table" then
 		return nil
 	end
 
 	local total = 0
 	for _, name in ipairs(items) do
 		local child_path = path .. "/" .. name
-		local child_ok, child = pcall(fs.getInfo, child_path)
-		if not child_ok or not child then
+		local child = fs.getInfo(child_path)
+		if not child then
 			return nil
 		end
 		if child.type == "directory" then
@@ -204,15 +206,83 @@ local function fail_active_recording(message)
 	return false
 end
 
+-- One temporary "Latest" slot per kind: starting a single-player run must not
+-- erase the latest multiplayer recording, and vice versa. For each kind keep
+-- the newest finished recording and prune older finished ones of that kind.
+local function manifest_timestamp(manifest)
+	return tonumber(manifest.completed_at or manifest.updated_at or manifest.created_at) or 0
+end
+
+local function manifest_seed(manifest)
+	local seed = manifest and manifest.metadata and manifest.metadata.seed
+	return type(seed) == "string" and seed ~= "" and seed or nil
+end
+
+local function is_same_match_sibling(manifest, best)
+	if manifest_kind(manifest) ~= "multiplayer" or manifest_kind(best) ~= "multiplayer" then
+		return false
+	end
+	if (manifest.status == "recording") or (best.status == "recording") then
+		return false
+	end
+	local seed_a, seed_b = manifest_seed(manifest), manifest_seed(best)
+	if not seed_a or seed_a ~= seed_b then
+		return false
+	end
+	local c_a, c_b = tonumber(manifest.created_at) or 0, tonumber(best.created_at) or 0
+	local t_a, t_b = manifest_timestamp(manifest), manifest_timestamp(best)
+	return math.abs(c_a - c_b) <= 2 and math.abs(t_a - t_b) <= 2
+end
+
+local function is_better_temporary_manifest(manifest, best, prefer_completed, preferred_id)
+	if not best then
+		return true
+	end
+	local recording = manifest.status == "recording"
+	local best_recording = best.status == "recording"
+	if prefer_completed and recording ~= best_recording then
+		return best_recording and not recording
+	end
+	local timestamp = manifest_timestamp(manifest)
+	local best_timestamp = manifest_timestamp(best)
+	local same_second = timestamp == best_timestamp
+	if not (same_second or is_same_match_sibling(manifest, best)) then
+		return timestamp > best_timestamp
+	end
+	local settled = tonumber(manifest.settled_count) or tonumber(manifest.action_count) or 0
+	local best_settled = tonumber(best.settled_count) or tonumber(best.action_count) or 0
+	if settled ~= best_settled then
+		return settled > best_settled
+	end
+	local actions = tonumber(manifest.action_count) or 0
+	local best_actions = tonumber(best.action_count) or 0
+	if actions ~= best_actions then
+		return actions > best_actions
+	end
+	if not same_second then
+		return timestamp > best_timestamp
+	end
+	if preferred_id then
+		local is_pref = manifest.id == preferred_id
+		local best_pref = best.id == preferred_id
+		if is_pref ~= best_pref then
+			return is_pref
+		end
+	end
+	return manifest.id > best.id
+end
+
 local function prune_temporary_recordings()
 	local fs = filesystem()
 	if not (fs and fs.getDirectoryItems) then
 		return
 	end
-	local ok, items = pcall(fs.getDirectoryItems, temporary_root())
-	if not ok then
+	local items = fs.getDirectoryItems(temporary_root())
+	if type(items) ~= "table" then
 		return
 	end
+	local best_by_kind = {}
+	local finished = {}
 	for _, id in ipairs(items or {}) do
 		if is_valid_id(id) and (not active_recording or id ~= active_recording.id) then
 			local directory = temporary_root() .. "/" .. id
@@ -220,8 +290,17 @@ local function prune_temporary_recordings()
 			-- Another process may still be writing a recording. Finished or
 			-- interrupted temporary replays are safe to replace.
 			if manifest and manifest.status ~= "recording" then
-				remove_tree(directory)
+				finished[#finished + 1] = { id = id, directory = directory, manifest = manifest }
+				local kind = manifest_kind(manifest)
+				if is_better_temporary_manifest(manifest, best_by_kind[kind], false) then
+					best_by_kind[kind] = manifest
+				end
 			end
+		end
+	end
+	for _, entry in ipairs(finished) do
+		if best_by_kind[manifest_kind(entry.manifest)] ~= entry.manifest then
+			remove_tree(entry.directory)
 		end
 	end
 end
@@ -238,11 +317,13 @@ function STORE.begin_match(metadata)
 		return nil, "Could not create the replay directory."
 	end
 
+	local recording_metadata = type(metadata) == "table" and metadata or {}
+	recording_metadata.kind = normalize_kind(recording_metadata.kind)
+
 	local actions_path = directory .. "/" .. ACTIONS_FILENAME
 	local settlements_path = directory .. "/" .. SETTLEMENTS_FILENAME
 	for _, path in ipairs({ actions_path, settlements_path }) do
-		local ok, written = pcall(fs.write, path, "")
-		if not ok or written == false then
+		if fs.write(path, "") == false then
 			remove_tree(directory)
 			return nil, "Could not create the replay journals."
 		end
@@ -263,7 +344,7 @@ function STORE.begin_match(metadata)
 			id = id,
 			created_at = os.time(),
 			status = "recording",
-			metadata = type(metadata) == "table" and metadata or {},
+			metadata = recording_metadata,
 			checkpoints = {},
 		},
 	}
@@ -279,19 +360,21 @@ end
 
 local function append_journal_line(path, encoded, failure)
 	local fs = filesystem()
-	local info_ok, info = pcall(fs.getInfo, path)
-	if not info_ok or not info then return false end
-	local ok, appended = pcall(fs.append, path, encoded .. "\n")
-	if not ok or appended == false then return fail_active_recording(failure) end
+	if not (fs and fs.getInfo and fs.append and fs.getInfo(path)) then return false end
+	if fs.append(path, encoded .. "\n") == false then return fail_active_recording(failure) end
 	return true
 end
 
-function STORE.append_action(encoded_action)
+function STORE.append_action(encoded_action, predecoded_action)
 	if not active_recording or active_recording.failed then return false end
 	if type(encoded_action) ~= "string" or encoded_action == "" then
 		return fail_active_recording("Invalid replay action.")
 	end
-	local decoded_ok, action = pcall(json.decode, encoded_action)
+	local action = type(predecoded_action) == "table" and predecoded_action or nil
+	local decoded_ok = action ~= nil
+	if not decoded_ok then
+		decoded_ok, action = pcall(json.decode, encoded_action)
+	end
 	local expected_step = active_recording.action_count + 1
 	if not decoded_ok or type(action) ~= "table" or action.format ~= "mpe.action_replay"
 		or action.formatVersion ~= FORMAT_VERSION or action.sequence ~= expected_step
@@ -313,9 +396,16 @@ function STORE.append_action(encoded_action)
 	return true
 end
 
-function STORE.complete_action(encoded_completion)
+function STORE.complete_action(encoded_completion, predecoded_completion)
 	if not active_recording or active_recording.failed then return false end
-	local decoded_ok, completion = pcall(json.decode, encoded_completion)
+	if type(encoded_completion) ~= "string" or encoded_completion == "" then
+		return fail_active_recording("Invalid replay settlement marker.")
+	end
+	local completion = type(predecoded_completion) == "table" and predecoded_completion or nil
+	local decoded_ok = completion ~= nil
+	if not decoded_ok then
+		decoded_ok, completion = pcall(json.decode, encoded_completion)
+	end
 	local step = decoded_ok and type(completion) == "table" and tonumber(completion.sequence) or nil
 	if not step or step < 1 or step > active_recording.action_count or step % 1 ~= 0
 		or completion.format ~= "mpe.action_replay" or completion.formatVersion ~= FORMAT_VERSION
@@ -361,6 +451,20 @@ local function write_snapshot(path, snapshot, expected_step, position, write_err
 	valid, err = MP.CANONICAL_STATE.validate(persisted)
 	if not valid then return nil, "The persisted replay snapshot is invalid: " .. tostring(err) end
 	return hash_snapshot(persisted)
+end
+
+function STORE.active_recording_info()
+	if not active_recording or active_recording.failed then
+		return nil
+	end
+	local manifest = active_recording.manifest or {}
+	return {
+		id = active_recording.id,
+		directory = active_recording.directory,
+		initial_step = manifest.initial_step,
+		initial_state_hash = manifest.initial_state_hash,
+		action_count = active_recording.action_count or 0,
+	}
 end
 
 function STORE.capture_initial_snapshot(snapshot, metadata)
@@ -436,7 +540,74 @@ function STORE.capture_checkpoint(step, snapshot, position)
 	return write_active_manifest()
 end
 
-function STORE.finish_match(result, status)
+local function merge_end_game_cache_entry(target_entry, source_entry)
+	target_entry = type(target_entry) == "table" and target_entry or {}
+	if type(source_entry) ~= "table" then
+		return target_entry
+	end
+	local payload_pairs = {
+		{ "jokers", "jokers_received" },
+		{ "deck", "deck_received" },
+		{ "summary", "summary_received" },
+	}
+	for _, pair in ipairs(payload_pairs) do
+		local payload_key, received_key = pair[1], pair[2]
+		if source_entry[received_key] then
+			local incoming = source_entry[payload_key]
+			local existing = target_entry[payload_key]
+			if not target_entry[received_key] or (type(incoming) == "string" and incoming ~= "") or existing == nil or existing == "" then
+				target_entry[payload_key] = incoming or ""
+				target_entry[received_key] = true
+			end
+		end
+	end
+	return target_entry
+end
+
+local function merge_end_game_bundle(existing, patch)
+	local merged = type(existing) == "table" and existing or {}
+	patch = type(patch) == "table" and patch or {}
+	merged.version = merged.version or patch.version or 1
+	if patch.result ~= nil then merged.result = patch.result end
+	if patch.self_player_id ~= nil then merged.self_player_id = patch.self_player_id end
+	if type(patch.players) == "table" then merged.players = patch.players end
+	if type(patch.self_player) == "table" then merged.self_player = patch.self_player end
+	if type(patch.standings_participants) == "table" then merged.standings_participants = patch.standings_participants end
+	merged.cache = type(merged.cache) == "table" and merged.cache or {}
+	for player_id, entry in pairs(patch.cache or {}) do
+		local key = tostring(player_id)
+		merged.cache[key] = merge_end_game_cache_entry(merged.cache[key], entry)
+	end
+	return merged
+end
+
+local function write_end_game_file(directory, bundle)
+	if not (directory and type(bundle) == "table") then
+		return false
+	end
+	return write_table(directory .. "/" .. END_GAME_FILENAME, bundle)
+end
+
+function STORE.update_end_game(replay_id, patch)
+	if not is_valid_id(replay_id) or type(patch) ~= "table" then
+		return false
+	end
+	local updated = false
+	for _, root in ipairs({ temporary_root(), saved_root() }) do
+		local directory = root .. "/" .. replay_id
+		if read_manifest(directory .. "/" .. REPLAY_MANIFEST_FILENAME) then
+			local path = directory .. "/" .. END_GAME_FILENAME
+			local existing = read_table(path)
+			local merged = merge_end_game_bundle(existing, patch)
+			if write_table(path, merged) then
+				updated = true
+			end
+		end
+	end
+	return updated
+end
+
+function STORE.finish_match(result, status, end_game)
 	if not active_recording then
 		return false
 	end
@@ -445,24 +616,41 @@ function STORE.finish_match(result, status)
 		return false
 	end
 	local recording = active_recording
+	local replay_id = recording.manifest and recording.manifest.id or nil
 	recording.manifest.action_count = recording.action_count
 	recording.manifest.settled_count = recording.settled_count
 	recording.manifest.completed_at = os.time()
 	recording.manifest.updated_at = recording.manifest.completed_at
 	recording.manifest.status = recording.failed and "error" or (status or "completed")
 	recording.manifest.result = result
+	if type(end_game) == "table" then
+		local existing = read_table(recording.directory .. "/" .. END_GAME_FILENAME)
+		write_end_game_file(recording.directory, merge_end_game_bundle(existing, end_game))
+	end
 	local written = write_table(recording.directory .. "/" .. REPLAY_MANIFEST_FILENAME, recording.manifest)
 	if written then
 		active_recording = nil
+		if MP.REPLAY_BAKER then
+			if recording.failed then
+				if MP.REPLAY_BAKER.cancel_live then MP.REPLAY_BAKER.cancel_live() end
+			elseif MP.REPLAY_BAKER.finish_live then
+				MP.REPLAY_BAKER.finish_live({
+					id = replay_id,
+					initial_step = recording.manifest.initial_step,
+					initial_state_hash = recording.manifest.initial_state_hash,
+					action_count = recording.manifest.action_count,
+				})
+			end
+		end
 	end
-	return written
+	return written, replay_id
 end
 
 local function read_journal(directory, filename, label, validate)
 	local fs = filesystem()
 	if not (fs and fs.read) then return nil, "Replay reading is unavailable." end
-	local ok, contents = pcall(fs.read, directory .. "/" .. filename)
-	if not ok or type(contents) ~= "string" then return nil, "The replay " .. label .. " journal is missing." end
+	local contents = fs.read(directory .. "/" .. filename)
+	if type(contents) ~= "string" then return nil, "The replay " .. label .. " journal is missing." end
 	local normalized = contents:gsub("\r\n", "\n")
 	local records, position, truncated = {}, 1, false
 	while position <= #normalized do
@@ -575,44 +763,47 @@ local function load_replay(manifest, directory)
 		local verified, verify_err = verify_snapshot(replay.initial_snapshot, manifest.initial_state_hash, initial_step)
 		if not verified then return nil, verify_err end
 	end
+	local fs = filesystem()
+	local end_game_path = directory .. "/" .. END_GAME_FILENAME
+	if not fs or not fs.getInfo or fs.getInfo(end_game_path) then
+		local end_game = read_table(end_game_path)
+		if type(end_game) == "table" then
+			replay.end_game = end_game
+		end
+	end
 	if manifest.status == "recording" or truncated or settlements_truncated then manifest.status = "interrupted" end
 	if truncated or settlements_truncated then manifest.warning = "An incomplete final journal entry was excluded." end
 	manifest.action_count = #actions
 	manifest.settled_count = #settlements
+	if STORE.read_baked_timeline then
+		replay.timeline = STORE.read_baked_timeline(directory, manifest)
+	end
 	return replay
 end
 
-local function latest_recording()
+local function latest_recording(kind)
+	local wanted_kind = kind and normalize_kind(kind) or nil
+	local preferred_id = MP.RECORDER and MP.RECORDER.last_replay_id or nil
 	local fs = filesystem()
 	local best_manifest, best_directory, latest_error
 	if fs and fs.getDirectoryItems then
-		local ok, items = pcall(fs.getDirectoryItems, temporary_root())
-		if ok then
-			for _, id in ipairs(items or {}) do
-				if is_valid_id(id) then
-					local directory = temporary_root() .. "/" .. id
-					local manifest, manifest_err = read_manifest(directory .. "/" .. REPLAY_MANIFEST_FILENAME)
-					latest_error = manifest_err or latest_error
-					if manifest then
-						local better = not best_manifest
-						if best_manifest then
-							local recording = manifest.status == "recording"
-							local best_recording = best_manifest.status == "recording"
-							local timestamp = tonumber(manifest.completed_at or manifest.updated_at or manifest.created_at) or 0
-							local best_timestamp = tonumber(best_manifest.completed_at or best_manifest.updated_at or best_manifest.created_at) or 0
-							better = (best_recording and not recording)
-								or (recording == best_recording and (timestamp > best_timestamp
-									or (timestamp == best_timestamp and manifest.id > best_manifest.id)))
-						end
-						if better then best_manifest, best_directory = manifest, directory end
-					end
+		for _, id in ipairs(fs.getDirectoryItems(temporary_root()) or {}) do
+			if is_valid_id(id) then
+				local directory = temporary_root() .. "/" .. id
+				local manifest, manifest_err = read_manifest(directory .. "/" .. REPLAY_MANIFEST_FILENAME)
+				latest_error = manifest_err or latest_error
+				if manifest and (not wanted_kind or manifest_kind(manifest) == wanted_kind)
+					and is_better_temporary_manifest(manifest, best_manifest, true, preferred_id) then
+					best_manifest, best_directory = manifest, directory
 				end
 			end
 		end
 	end
 	if best_manifest then return best_manifest, best_directory end
 	local legacy, legacy_err = read_manifest(latest_manifest_path())
-	if legacy then return legacy, temporary_root() .. "/" .. legacy.id end
+	if legacy and (not wanted_kind or manifest_kind(legacy) == wanted_kind) then
+		return legacy, temporary_root() .. "/" .. legacy.id
+	end
 	return nil, nil, legacy_err or latest_error
 end
 
@@ -625,13 +816,33 @@ local function trace_load_failure(source, replay_id, replay, err)
 	return replay, err
 end
 
-function STORE.load_latest()
-	local manifest, directory, read_err = latest_recording()
+function STORE.load_latest(kind)
+	if MP.REPLAY_BAKER and MP.REPLAY_BAKER.flush_live then MP.REPLAY_BAKER.flush_live() end
+	local manifest, directory, read_err = latest_recording(kind)
 	if not manifest then return nil, read_err or "No recent match was found." end
 	return trace_load_failure("latest", manifest.id, load_replay(manifest, directory))
 end
 
+-- Lightweight manifest-only lookup for menu labels (no journal loading).
+function STORE.latest_info(kind)
+	local manifest, directory = latest_recording(kind)
+	if not manifest then return nil end
+	return {
+		id = manifest.id,
+		directory = directory,
+		status = manifest.status,
+		result = manifest.result,
+		created_at = manifest.created_at,
+		completed_at = manifest.completed_at,
+		action_count = manifest.action_count or 0,
+		kind = manifest_kind(manifest),
+		metadata = manifest.metadata or {},
+		size_bytes = directory_size(directory),
+	}
+end
+
 function STORE.load_saved(id)
+	if MP.REPLAY_BAKER and MP.REPLAY_BAKER.flush_live then MP.REPLAY_BAKER.flush_live() end
 	if not is_valid_id(id) then return nil, "Invalid replay ID." end
 	local directory = saved_root() .. "/" .. id
 	local manifest, read_err = read_manifest(directory .. "/" .. REPLAY_MANIFEST_FILENAME)
@@ -639,15 +850,21 @@ function STORE.load_saved(id)
 	return trace_load_failure("saved", id, load_replay(manifest, directory))
 end
 
--- A checkpoint numbered N contains the canonical state after N complete actions.
-function STORE.read_checkpoint(replay, target_step)
-	if type(replay) ~= "table" or type(replay.manifest) ~= "table" then return nil, "Invalid replay." end
+local function validate_replay_directory(replay)
+	if type(replay) ~= "table" or type(replay.manifest) ~= "table" then return false, "Invalid replay." end
 	local id = replay.manifest.id
 	local temporary = temporary_root() .. "/" .. tostring(id)
 	local saved = saved_root() .. "/" .. tostring(id)
 	if not is_valid_id(id) or (replay.directory ~= temporary and replay.directory ~= saved) then
-		return nil, "Invalid replay directory."
+		return false, "Invalid replay directory."
 	end
+	return true
+end
+
+-- A checkpoint numbered N contains the canonical state after N complete actions.
+function STORE.read_checkpoint(replay, target_step)
+	local valid_dir, dir_err = validate_replay_directory(replay)
+	if not valid_dir then return nil, dir_err end
 	local initial_step = tonumber(replay.initial_snapshot and replay.initial_snapshot.step) or 0
 	target_step = math.max(initial_step, math.floor(tonumber(target_step) or 0))
 	local selected
@@ -678,21 +895,209 @@ function STORE.read_checkpoint(replay, target_step)
 	return snapshot, selected_step
 end
 
+--- Load and validate a baked timeline sidecar bundle if present in `directory`.
+function STORE.read_baked_timeline(directory, manifest)
+	local seek_pack = MP.REPLAY_SEEK_PACK
+	local fs = filesystem()
+	if not (seek_pack and fs and fs.read and type(directory) == "string" and directory ~= "") then
+		return nil
+	end
+	local tl_path = directory .. "/" .. TIMELINE_FILENAME
+	local blobs_path = directory .. "/" .. SEEK_BLOBS_FILENAME
+	local blobs_info = nil
+	if fs.getInfo then
+		local tl_info = fs.getInfo(tl_path)
+		blobs_info = fs.getInfo(blobs_path)
+		if not (tl_info and blobs_info) then
+			return nil
+		end
+	end
+	local tl_raw = fs.read(tl_path)
+	if type(tl_raw) ~= "string" or tl_raw == "" then
+		return nil
+	end
+	local timeline = seek_pack.unpack_blob(tl_raw)
+	if type(timeline) ~= "table"
+		or timeline.format_version ~= seek_pack.VERSION
+		or timeline.complete ~= true
+		or type(timeline.entries) ~= "table"
+		or type(timeline.steps) ~= "table" then
+		return nil
+	end
+	if type(manifest) == "table" then
+		if timeline.initial_state_hash ~= manifest.initial_state_hash then
+			return nil
+		end
+		local expected_actions = tonumber(manifest.action_count)
+		if expected_actions ~= nil and tonumber(timeline.action_count) ~= expected_actions then
+			return nil
+		end
+	end
+	if blobs_info and type(blobs_info.size) == "number"
+		and blobs_info.size < (tonumber(timeline.blob_bytes) or 0) then
+		return nil
+	end
+	return timeline
+end
+
+local baked_cache = nil
+
+function STORE.clear_baked_cache(directory)
+	if directory == nil or (baked_cache and baked_cache.directory == directory) then
+		baked_cache = nil
+	end
+end
+
+local function ensure_baked_cache(directory, timeline)
+	if baked_cache
+		and baked_cache.directory == directory
+		and baked_cache.created_at == timeline.created_at
+		and baked_cache.blob_bytes == timeline.blob_bytes
+		and baked_cache.action_count == timeline.action_count then
+		return baked_cache
+	end
+	baked_cache = {
+		directory = directory,
+		created_at = timeline.created_at,
+		blob_bytes = timeline.blob_bytes,
+		action_count = timeline.action_count,
+	}
+	return baked_cache
+end
+
+--- Reconstruct the canonical snapshot at (or closest prior snapshot before) `target_step`.
+function STORE.read_baked_step(replay, target_step)
+	local valid_dir, dir_err = validate_replay_directory(replay)
+	if not valid_dir then return nil, dir_err end
+	local seek_pack = MP.REPLAY_SEEK_PACK
+	local fs = filesystem()
+	if not (seek_pack and fs and fs.read) then
+		return nil, "Baked replay playback is unavailable."
+	end
+	local timeline = replay.timeline or STORE.read_baked_timeline(replay.directory, replay.manifest)
+	if not timeline then
+		return nil, "Replay has no baked timeline."
+	end
+	target_step = math.floor(tonumber(target_step) or 0)
+	local resolved_step = nil
+	for _, entry in ipairs(timeline.entries) do
+		if (entry.kind == "kf" or entry.kind == "delta") and entry.step <= target_step then
+			if not resolved_step or entry.step > resolved_step then
+				resolved_step = entry.step
+			end
+		end
+	end
+	if not resolved_step then
+		return nil, "No baked snapshot at or before step #" .. tostring(target_step) .. "."
+	end
+
+	local cache = ensure_baked_cache(replay.directory, timeline)
+	local blobs_path = replay.directory .. "/" .. SEEK_BLOBS_FILENAME
+	local file_handle = nil
+	local cached_blob_bytes = nil
+	local reader_ready = false
+
+	local function ensure_blob_reader()
+		if reader_ready then
+			return true
+		end
+		reader_ready = true
+		if type(fs.newFile) == "function" then
+			local opened = fs.newFile(blobs_path, "r")
+			if opened and type(opened.seek) == "function" and type(opened.read) == "function" then
+				file_handle = opened
+				return true
+			elseif opened and type(opened.close) == "function" then
+				pcall(opened.close, opened)
+			end
+		end
+		cached_blob_bytes = fs.read(blobs_path)
+		if type(cached_blob_bytes) ~= "string" then
+			return nil, "Baked replay seek blob file is missing."
+		end
+		return true
+	end
+
+	local ok, snapshot, err = pcall(seek_pack.reconstruct_step, timeline, resolved_step, function(offset, length)
+		local ready, open_err = ensure_blob_reader()
+		if not ready then
+			return nil, open_err
+		end
+		if file_handle then
+			if file_handle:seek(offset) == false then
+				return nil, "Seek failed on seek_blobs.bin."
+			end
+			local slice = file_handle:read(length)
+			if type(slice) ~= "string" or #slice ~= length then
+				return nil, "Truncated read from seek_blobs.bin."
+			end
+			return slice
+		end
+		local slice = cached_blob_bytes:sub(offset + 1, offset + length)
+		if #slice ~= length then
+			return nil, "Truncated read from seek_blobs.bin."
+		end
+		return slice
+	end, cache)
+	if file_handle and type(file_handle.close) == "function" then
+		pcall(file_handle.close, file_handle)
+	end
+	if not ok then
+		return nil, tostring(snapshot)
+	end
+	if not snapshot then
+		return nil, err
+	end
+	return snapshot, resolved_step
+end
+
+--- Build and persist a baked timeline bundle synchronously (used when threads are unavailable).
+function STORE.write_baked_sync(directory, header_meta, records, summary)
+	STORE.clear_baked_cache(directory)
+	local seek_pack = MP.REPLAY_SEEK_PACK
+	local fs = filesystem()
+	if not (seek_pack and fs and fs.write and type(directory) == "string" and directory ~= "") then
+		return nil, "Replay storage is unavailable."
+	end
+	ensure_directory(directory)
+	if fs.remove then
+		pcall(fs.remove, directory .. "/" .. TIMELINE_FILENAME)
+	end
+	return seek_pack.build_sync(directory, header_meta, records, function(path, bytes)
+		if fs.write(path, bytes) == false then
+			return false, "Failed to write " .. tostring(path)
+		end
+		return true
+	end, summary)
+end
+
+--- Delete baked timeline sidecar files from a replay directory.
+function STORE.delete_baked(directory)
+	STORE.clear_baked_cache(directory)
+	local fs = filesystem()
+	if not (fs and fs.remove and type(directory) == "string" and directory ~= "") then
+		return false
+	end
+	pcall(fs.remove, directory .. "/" .. TIMELINE_FILENAME)
+	pcall(fs.remove, directory .. "/" .. SEEK_BLOBS_FILENAME)
+	return true
+end
+
 local function copy_file(source, destination)
 	local fs = filesystem()
 	if not (fs and fs.read and fs.write) then
 		return false
 	end
-	local read_ok, contents = pcall(fs.read, source)
-	if not read_ok or type(contents) ~= "string" then
+	local contents = fs.read(source)
+	if type(contents) ~= "string" then
 		return false
 	end
-	local write_ok, written = pcall(fs.write, destination, contents)
-	return write_ok and written ~= false
+	return fs.write(destination, contents) ~= false
 end
 
-function STORE.save_latest(expected_id)
-	local manifest, source = latest_recording()
+function STORE.save_latest(expected_id, kind)
+	if MP.REPLAY_BAKER and MP.REPLAY_BAKER.flush_live then MP.REPLAY_BAKER.flush_live() end
+	local manifest, source = latest_recording(kind)
 	if not manifest then
 		return nil, "No recent match was found."
 	end
@@ -723,6 +1128,22 @@ function STORE.save_latest(expected_id)
 			return nil, "Could not copy the complete replay."
 		end
 	end
+	local fs = filesystem()
+	if fs and fs.getInfo and fs.getInfo(source .. "/" .. END_GAME_FILENAME) then
+		if not copy_file(source .. "/" .. END_GAME_FILENAME, destination .. "/" .. END_GAME_FILENAME) then
+			remove_tree(destination)
+			return nil, "Could not copy the complete replay."
+		end
+	end
+	if fs and fs.getInfo
+		and fs.getInfo(source .. "/" .. TIMELINE_FILENAME)
+		and fs.getInfo(source .. "/" .. SEEK_BLOBS_FILENAME) then
+		if not copy_file(source .. "/" .. TIMELINE_FILENAME, destination .. "/" .. TIMELINE_FILENAME)
+			or not copy_file(source .. "/" .. SEEK_BLOBS_FILENAME, destination .. "/" .. SEEK_BLOBS_FILENAME) then
+			remove_tree(destination)
+			return nil, "Could not copy the complete replay."
+		end
+	end
 
 	local saved_manifest = {}
 	for key, value in pairs(manifest) do
@@ -744,12 +1165,8 @@ function STORE.list_saved()
 	if not (fs and fs.getDirectoryItems) then
 		return {}
 	end
-	local ok, items = pcall(fs.getDirectoryItems, saved_root())
-	if not ok then
-		return {}
-	end
 	local replays = {}
-	for _, id in ipairs(items or {}) do
+	for _, id in ipairs(fs.getDirectoryItems(saved_root()) or {}) do
 		if is_valid_id(id) then
 			local directory = saved_root() .. "/" .. id
 			local manifest = read_manifest(directory .. "/" .. REPLAY_MANIFEST_FILENAME)
@@ -761,6 +1178,7 @@ function STORE.list_saved()
 					status = manifest.status,
 					result = manifest.result,
 					action_count = manifest.action_count or 0,
+					kind = manifest_kind(manifest),
 					metadata = manifest.metadata or {},
 					size_bytes = directory_size(directory),
 				}

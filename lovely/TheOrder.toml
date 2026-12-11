@@ -28,18 +28,6 @@ position = "before"
 payload = '''if self.GAME.pseudorandom.seed:sub(1, 1) ~= "*" and MP.should_use_the_order() then self.GAME.pseudorandom.seed = "*" .. self.GAME.pseudorandom.seed end'''
 match_indent = true
 
-# Ankh compat w/ previous patch
-[[patches]]
-[patches.pattern]
-target = "game.lua"
-pattern = "self.GAME.pseudorandom.seed = hash_seed(self.GAME.pseudorandom.seed)"
-position = "before"
-payload = '''if self.GAME.pseudorandom.seed:sub(1, 1) ~= "*" and MP.should_use_the_order() then self.GAME.pseudorandom.seed = "*" .. self.GAME.pseudorandom.seed end'''
-match_indent = true
-
-
-
-
 # Make hallucination coinflip queue global
 [[patches]]
 [patches.pattern]
@@ -171,18 +159,39 @@ end
 '''
 match_indent = true
 
-# STEAMODDED BUG - fix for certificate calling pseudorandom for no reason
+# Patch To-Do List rng to be deterministic across operating systems and Steamodded overrides
 [[patches]]
 [patches.pattern]
-target = '''=[SMODS _ "src/utils.lua"]'''
-pattern = '''
-local seal_poll = pseudorandom(pseudoseed(key or 'stdseal'..G.GAME.round_resets.ante))
-if seal_poll > 1 - (type_weight*mod / total_weight) or guaranteed then -- is a seal generated
-'''
-position = 'at'
+target = "card.lua"
+pattern = '''while not self.ability.to_do_poker_hand do'''
+position = "before"
 payload = '''
-local seal_poll = guaranteed and 1 or pseudorandom(pseudoseed(key or 'stdseal'..G.GAME.round_resets.ante))
-if seal_poll > 1 - (type_weight*mod / total_weight) then -- is a seal generated
+if MP.should_use_the_order() then
+	_poker_hands = MP.sorted_hand_list(self.ability.to_do_poker_hand)
+end
 '''
 match_indent = true
-times = 1
+
+[[patches]]
+[patches.pattern]
+target = '''=[SMODS _ "src/overrides.lua"]'''
+pattern = '''while not self.ability.to_do_poker_hand do'''
+position = "before"
+payload = '''
+if MP.should_use_the_order() then
+	_poker_hands = MP.sorted_hand_list(self.ability.to_do_poker_hand)
+end
+'''
+match_indent = true
+
+[[patches]]
+[patches.pattern]
+target = "card.lua"
+pattern = '''self.ability.to_do_poker_hand = pseudorandom_element(_poker_hands, pseudoseed('to_do'))'''
+position = "before"
+payload = '''
+if MP.should_use_the_order() then
+	_poker_hands = MP.sorted_hand_list(self.ability.to_do_poker_hand)
+end
+'''
+match_indent = true

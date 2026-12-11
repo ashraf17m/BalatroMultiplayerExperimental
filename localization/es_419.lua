@@ -105,16 +105,6 @@ return {
 					"{C:inactive}(Actualmente {C:mult}+#2#{C:inactive} multi)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Imán",
-				text = {
-					"Después de {C:attention}#1#{} rondas,",
-					"vende esta carta para {C:attention}copiar{}",
-					"el {C:attention}comodín{} con mayor valor de venta",
-					"que tenga tu {X:purple,C:white}némesis{}",
-					"{C:inactive}(Actualmente {C:attention}#2#{C:inactive}/#3# rondas)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Pizza", -- themike_71: Sí, esta carta es una referencia a Breaking Bad
 				text = {
@@ -559,8 +549,6 @@ return {
 			k_standard_description = "Reglas del modo estándar, agrega cartas del multijugador y algunos cambios del juego base para adaptarse al meta del mod.",
 			k_vanilla = "Vainilla",
 			k_vanilla_description = "Reglas del modo vainilla, sin cartas del multijugador y no modifica nada del juego base.",
-			k_weekly = "Semanal",
-			k_weekly_description = "Reglas especiales que cambian semanal o quincenalmente. ¡Supongo que tendrás que descubrirlo por tu cuenta! Actualmente: ",
 			k_tournament = "Torneo",
 			k_tournament_description = "Reglas de torneo, igual que las reglas del modo estándar pero no se permite cambiar las opciones de sala.",
 			k_badlatro = "Badlatro",

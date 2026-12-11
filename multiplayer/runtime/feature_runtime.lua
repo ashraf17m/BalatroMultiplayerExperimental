@@ -14,80 +14,70 @@ local trace_runtime_event = (MP.UTILS and MP.UTILS.trace_runtime_event) or funct
 -- Section 1: Feature Action Senders (MP.ACTIONS)
 -- ==========================================================================
 
-function feature_action_runtime.modded(modId, modAction, params, target)
-	Client.queue_send(MP.FEATURE_WIRE.build_modded_action_payload(modId, modAction, params, target))
+local function is_replay_or_spectator_client()
+	return not not (
+		(MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role))
+		or (MP.REPLAY and MP.REPLAY.is_playing)
+	)
 end
 
--- A spectating client's board is a replay simulation; its card mutations are
--- local-only and must never relay to teammates as if they were real changes.
-local function is_spectator_client()
-	return not not (MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role))
-end
-
-function feature_action_runtime.team_card_sync(card_key, action_type, card_data)
-	if is_spectator_client() then
+local function queue_active_feature(builder_name, ...)
+	if is_replay_or_spectator_client() then
 		return false
 	end
-
-	return Client.queue_send(MP.FEATURE_WIRE.build_team_card_sync_payload(card_key, action_type, card_data))
-end
-
-function feature_action_runtime.team_hand_level_sync(hand, level)
-	if is_spectator_client() then
-		return false
-	end
-
-	local payload = MP.FEATURE_WIRE.build_team_hand_level_sync_payload(hand, level)
+	local payload = MP.FEATURE_WIRE[builder_name](...)
 	if not payload then
 		return false
 	end
-
 	return Client.queue_send(payload)
 end
 
+function feature_action_runtime.modded(modId, modAction, params, target)
+	return queue_active_feature("build_modded_action_payload", modId, modAction, params, target)
+end
+
+function feature_action_runtime.team_card_sync(card_key, action_type, card_data)
+	return queue_active_feature("build_team_card_sync_payload", card_key, action_type, card_data)
+end
+
+function feature_action_runtime.team_hand_level_sync(hand, level)
+	return queue_active_feature("build_team_hand_level_sync_payload", hand, level)
+end
+
 function feature_action_runtime.send_phantom(key)
-	if is_spectator_client() then
-		return false
-	end
-	Client.queue_send(MP.FEATURE_WIRE.build_send_phantom_payload(key))
+	return queue_active_feature("build_send_phantom_payload", key)
 end
 
 function feature_action_runtime.remove_phantom(key)
-	if is_spectator_client() then
-		return false
-	end
-	Client.queue_send(MP.FEATURE_WIRE.build_remove_phantom_payload(key))
+	return queue_active_feature("build_remove_phantom_payload", key)
 end
 
 function feature_action_runtime.asteroid()
-	Client.queue_send(MP.FEATURE_WIRE.build_asteroid_payload())
+	return queue_active_feature("build_asteroid_payload")
 end
 
 function feature_action_runtime.sold_joker()
-	Client.queue_send(MP.FEATURE_WIRE.build_sold_joker_payload())
+	return queue_active_feature("build_sold_joker_payload")
 end
 
 function feature_action_runtime.lets_go_gambling_nemesis()
-	Client.queue_send(MP.FEATURE_WIRE.build_lets_go_gambling_nemesis_payload())
+	return queue_active_feature("build_lets_go_gambling_nemesis_payload")
 end
 
 function feature_action_runtime.eat_pizza(discards)
-	Client.queue_send(MP.FEATURE_WIRE.build_eat_pizza_payload(discards))
+	return queue_active_feature("build_eat_pizza_payload", discards)
 end
 
 function feature_action_runtime.spent_last_shop(amount)
-	if MP.SPECTATOR and MP.SPECTATOR.is_spectating then
-		return
-	end
-	Client.queue_send(MP.FEATURE_WIRE.build_spent_last_shop_payload(amount))
+	return queue_active_feature("build_spent_last_shop_payload", amount)
 end
 
 function feature_action_runtime.magnet()
-	Client.queue_send(MP.FEATURE_WIRE.build_magnet_payload())
+	return queue_active_feature("build_magnet_payload")
 end
 
 function feature_action_runtime.magnet_response(key)
-	Client.queue_send(MP.FEATURE_WIRE.build_magnet_response_payload(key))
+	return queue_active_feature("build_magnet_response_payload", key)
 end
 
 function feature_action_runtime.get_end_game_jokers(target_player_id)
@@ -147,6 +137,14 @@ function feature_action_runtime.spectator_set_role(role)
 end
 
 function feature_action_runtime.cache_end_game_state()
+	local self_player = MP.get_self_lobby_player and MP.get_self_lobby_player() or nil
+	if
+		(MP.REPLAY and MP.REPLAY.is_playing)
+		or (MP.SPECTATOR and (MP.SPECTATOR.is_spectating or MP.SPECTATOR.is_spectator_role))
+		or (MP.is_spectator_player and MP.is_spectator_player(self_player))
+	then
+		return
+	end
 	MP.NETWORKING_INTERNAL.cache_local_end_game_state()
 end
 
@@ -178,12 +176,15 @@ MP.ACTIONS.cache_end_game_state = feature_action_runtime.cache_end_game_state
 -- Section 2: Feature Message Handlers (MP.NETWORKING_INTERNAL)
 -- ==========================================================================
 
-local action_asteroid = action_asteroid
-	or function()
-		if MP.UI.show_asteroid_hand_level_up then
-			MP.UI.show_asteroid_hand_level_up()
-		end
+local function action_asteroid()
+	local compat_override = (MP.COMPAT and MP.COMPAT.action_asteroid) or rawget(_G, "action_asteroid")
+	if type(compat_override) == "function" then
+		return compat_override()
 	end
+	if MP.UI.show_asteroid_hand_level_up then
+		MP.UI.show_asteroid_hand_level_up()
+	end
+end
 
 local function get_card_center_key(card)
 	if not (card and card.config) then
@@ -373,30 +374,49 @@ function feature_message_runtime.apply_snapshot_phantoms(phantoms)
 		end
 	end
 	feature_message_runtime.rebuild_spectator_phantoms()
-	if type(phantoms) == "table" then
-		for _, info in ipairs(phantoms) do
-			local key = info and info.key
-			if type(key) == "string" and key ~= "" and should_materialize_phantom(info.playerId) then
-				action_send_phantom(key, info.playerId)
-			end
-		end
-	end
 end
 
-function feature_message_runtime.handle_send_phantom(payload, envelope)
-	local key = type(payload) == "table" and payload.key or payload
-	local player_id = phantom_owner_from_message(type(payload) == "table" and payload or nil, envelope)
+local function route_shared_event(event_type, data, apply)
+	local router = MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.route_shared_event
+	if router then return router(event_type, data, apply) end
+	return apply()
+end
+
+local function apply_send_phantom_event(key, player_id)
 	remember_remote_phantom(player_id, key, true)
 	if should_materialize_phantom(player_id) then
 		action_send_phantom(key, player_id)
 	end
 end
 
+local function apply_remove_phantom_event(key, player_id)
+	remember_remote_phantom(player_id, key, false)
+	action_remove_phantom(key, player_id)
+end
+
+local function apply_modded_event(parsed_action)
+	local registry = type(parsed_action) == "table" and MP.MOD_ACTIONS and MP.MOD_ACTIONS[parsed_action.modId]
+	if registry and registry[parsed_action.modAction] then
+		registry[parsed_action.modAction](parsed_action)
+	end
+end
+
+function feature_message_runtime.handle_send_phantom(payload, envelope)
+	local key = type(payload) == "table" and payload.key or payload
+	local player_id = phantom_owner_from_message(type(payload) == "table" and payload or nil, envelope)
+	route_shared_event("PHANTOM_ADD", { key = key, playerId = player_id }, function()
+		apply_send_phantom_event(key, player_id)
+		return true
+	end)
+end
+
 function feature_message_runtime.handle_remove_phantom(payload, envelope)
 	local key = type(payload) == "table" and payload.key or payload
 	local player_id = phantom_owner_from_message(type(payload) == "table" and payload or nil, envelope)
-	remember_remote_phantom(player_id, key, false)
-	action_remove_phantom(key, player_id)
+	route_shared_event("PHANTOM_REMOVE", { key = key, playerId = player_id }, function()
+		apply_remove_phantom_event(key, player_id)
+		return true
+	end)
 end
 
 local function action_speedrun()
@@ -497,8 +517,9 @@ local function action_sold_joker(player_id)
 	if not enemy then
 		return
 	end
-	enemy.sells = enemy.sells + 1
+	enemy.sells = (tonumber(enemy.sells) or 0) + 1
 	local ante = (G and G.GAME and G.GAME.round_resets and G.GAME.round_resets["ante"] or 1)
+	enemy.sells_per_ante = enemy.sells_per_ante or {}
 	enemy.sells_per_ante[ante] = (enemy.sells_per_ante[ante] or 0) + 1
 	MP.OPPONENTS.refresh_primary_enemy_view(enemy)
 end
@@ -533,6 +554,36 @@ local function action_spent_last_shop(player_id, amount)
 	end
 	enemy.spent_in_shop[#enemy.spent_in_shop + 1] = tonumber(amount)
 	MP.OPPONENTS.refresh_primary_enemy_view(enemy)
+end
+
+function feature_message_runtime.apply_shared_feature_event(event_type, data)
+	data = type(data) == "table" and data or {}
+	if event_type == "PHANTOM_ADD" then
+		apply_send_phantom_event(data.key, data.playerId)
+	elseif event_type == "PHANTOM_REMOVE" then
+		apply_remove_phantom_event(data.key, data.playerId)
+	elseif event_type == "SPEEDRUN" then
+		action_speedrun()
+	elseif event_type == "ASTEROID" then
+		action_asteroid()
+	elseif event_type == "LETS_GO_GAMBLING" then
+		action_lets_go_gambling_nemesis()
+	elseif event_type == "EAT_PIZZA" then
+		action_eat_pizza(data.whole)
+	elseif event_type == "SOLD_JOKER" then
+		action_sold_joker(data.playerId)
+	elseif event_type == "SPENT_LAST_SHOP" then
+		action_spent_last_shop(data.playerId, data.amount)
+	elseif event_type == "MAGNET_REQUEST" then
+		action_magnet()
+	elseif event_type == "MAGNET_RESPONSE" then
+		action_magnet_response(data.key)
+	elseif event_type == "MODDED_ACTION" then
+		apply_modded_event(data)
+	else
+		return nil
+	end
+	return true
 end
 
 local function normalize_jimbo_position(action_name, pos)
@@ -594,22 +645,42 @@ function feature_message_runtime.handle_version()
 	MP.ACTIONS.version()
 end
 
-feature_message_runtime.handle_speedrun = action_speedrun
-feature_message_runtime.handle_asteroid = action_asteroid
-feature_message_runtime.handle_magnet = action_magnet
-feature_message_runtime.handle_magnet_response = action_magnet_response
-
-function feature_message_runtime.handle_modded_action(parsed_action)
-	local registry = MP.MOD_ACTIONS[parsed_action.modId]
-	if registry and registry[parsed_action.modAction] then
-		registry[parsed_action.modAction](parsed_action)
-	end
+function feature_message_runtime.handle_speedrun()
+	route_shared_event("SPEEDRUN", {}, function()
+		action_speedrun()
+		return true
+	end)
 end
 
-local function route_shared_event(event_type, data, apply)
-	local router = MP.NETWORKING_INTERNAL and MP.NETWORKING_INTERNAL.route_shared_event
-	if router then return router(event_type, data, apply) end
-	return apply()
+function feature_message_runtime.handle_asteroid()
+	route_shared_event("ASTEROID", {}, function()
+		action_asteroid()
+		return true
+	end)
+end
+
+function feature_message_runtime.handle_magnet()
+	route_shared_event("MAGNET_REQUEST", {}, function()
+		action_magnet()
+		return true
+	end)
+end
+
+function feature_message_runtime.handle_magnet_response(key)
+	route_shared_event("MAGNET_RESPONSE", { key = key }, function()
+		action_magnet_response(key)
+		return true
+	end)
+end
+
+function feature_message_runtime.handle_modded_action(parsed_action)
+	if MP.SPECTATOR and MP.SPECTATOR.is_spectating then
+		return route_shared_event("MODDED_ACTION", parsed_action, function()
+			apply_modded_event(parsed_action)
+			return true
+		end)
+	end
+	apply_modded_event(parsed_action)
 end
 
 function feature_message_runtime.handle_team_card_sync(parsed_action, envelope)
@@ -632,10 +703,34 @@ function feature_message_runtime.handle_team_hand_level_sync(parsed_action, enve
 	end)
 end
 
-feature_message_runtime.handle_sold_joker = action_sold_joker
-feature_message_runtime.handle_lets_go_gambling_nemesis = action_lets_go_gambling_nemesis
-feature_message_runtime.handle_eat_pizza = action_eat_pizza
-feature_message_runtime.handle_spent_last_shop = action_spent_last_shop
+function feature_message_runtime.handle_sold_joker(player_id)
+	route_shared_event("SOLD_JOKER", { playerId = player_id }, function()
+		action_sold_joker(player_id)
+		return true
+	end)
+end
+
+function feature_message_runtime.handle_lets_go_gambling_nemesis()
+	route_shared_event("LETS_GO_GAMBLING", {}, function()
+		action_lets_go_gambling_nemesis()
+		return true
+	end)
+end
+
+function feature_message_runtime.handle_eat_pizza(discards)
+	route_shared_event("EAT_PIZZA", { whole = discards }, function()
+		action_eat_pizza(discards)
+		return true
+	end)
+end
+
+function feature_message_runtime.handle_spent_last_shop(player_id, amount)
+	route_shared_event("SPENT_LAST_SHOP", { playerId = player_id, amount = amount }, function()
+		action_spent_last_shop(player_id, amount)
+		return true
+	end)
+end
+
 feature_message_runtime.handle_jimbo_appear = action_jimbo_appear
 feature_message_runtime.handle_jimbo_talk = action_jimbo_talk
 feature_message_runtime.handle_jimbo_move = action_jimbo_move
@@ -690,6 +785,7 @@ MP.NETWORKING_INTERNAL.handle_spectator_action_stream = feature_message_runtime.
 MP.NETWORKING_INTERNAL.handle_spectator_history = feature_message_runtime.handle_spectator_history
 MP.NETWORKING_INTERNAL.handle_spectator_request_snapshot = feature_message_runtime.handle_spectator_request_snapshot
 MP.NETWORKING_INTERNAL.handle_spectator_receive_snapshot = feature_message_runtime.handle_spectator_receive_snapshot
+MP.NETWORKING_INTERNAL.apply_shared_feature_event = feature_message_runtime.apply_shared_feature_event
 
 
 

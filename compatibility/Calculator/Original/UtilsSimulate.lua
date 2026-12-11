@@ -268,14 +268,6 @@ function FN.SIM.is_suit(card_data, suit, ignore_scorability)
 	return card_data.suit == suit
 end
 
-function FN.SIM.get_rank(card_data)
-	if card_data.ability.effect == "Stone Card" and not card_data.vampired then
-		FN.SIM.misc.next_stone_id = FN.SIM.misc.next_stone_id - 1
-		return FN.SIM.misc.next_stone_id
-	end
-	return card_data.rank
-end
-
 function FN.SIM.is_rank(card_data, ranks)
 	if card_data.ability.effect == "Stone Card" then return false end
 

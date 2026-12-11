@@ -7,7 +7,6 @@ local trace_runtime_event = (MP.UTILS and MP.UTILS.trace_runtime_event) or funct
 
 local ANIMATION_BUDGET_CAPACITY = 40
 local ANIMATION_BUDGET_RESTORE_RATE = 2.5
-local ANIMATION_BUDGET_DECAY_RATE = 0
 
 MP.TIMER_ANIMATION_BUDGET = MP.TIMER_ANIMATION_BUDGET or ANIMATION_BUDGET_CAPACITY
 
@@ -76,8 +75,6 @@ local function should_tick_timer()
 end
 
 local function animation_budget_allows_tick(timer_dt)
-	MP.TIMER_FORCE_GAMESPEED = true
-
 	local controller = G and G.CONTROLLER or nil
 	local locked = controller and controller.locked and not (controller.locks and controller.locks.frame)
 	local stop_use_active = G and G.GAME and (G.GAME.STOP_USE or 0) > 0
@@ -90,7 +87,7 @@ local function animation_budget_allows_tick(timer_dt)
 
 	MP.TIMER_ANIMATION_BUDGET = math.max(
 		0,
-		MP.TIMER_ANIMATION_BUDGET - timer_dt * (ANIMATION_BUDGET_RESTORE_RATE + ANIMATION_BUDGET_DECAY_RATE)
+		MP.TIMER_ANIMATION_BUDGET - timer_dt * ANIMATION_BUDGET_RESTORE_RATE
 	)
 	return MP.TIMER_ANIMATION_BUDGET <= 0
 end
@@ -121,16 +118,16 @@ local function consume_expired_timer(is_pvp_timer)
 end
 
 function local_timer_runtime.update()
+	if not (MP.GAME and local_timer_context_enabled()) then
+		MP.TIMER_CLOCK = nil
+		return
+	end
+
 	local timer_dt = get_wall_delta()
-	MP.TIMER_FORCE_GAMESPEED = false
 	MP.TIMER_ANIMATION_BUDGET = math.min(
 		ANIMATION_BUDGET_CAPACITY,
 		(MP.TIMER_ANIMATION_BUDGET or ANIMATION_BUDGET_CAPACITY) + timer_dt * ANIMATION_BUDGET_RESTORE_RATE
 	)
-
-	if not (MP.GAME and local_timer_context_enabled()) then
-		return
-	end
 	if (G and (G.STATE == G.STATES.GAME_OVER or G.STATE == G.STATES.GAME_WIN) or false) then
 		return
 	end
@@ -226,7 +223,10 @@ end
 
 if MP.HOOKS and MP.HOOKS.register_method_hook and G and G.FUNCS and G.FUNCS.play_cards_from_highlighted then
 	MP.HOOKS.register_method_hook(G.FUNCS, "G.FUNCS", "play_cards_from_highlighted", "mp.local_timer.restore_hand_time", {
-		after = function()
+		after = function(ctx)
+			if ctx and ctx.skip_original then
+				return
+			end
 			restore_hand_played_time()
 		end,
 	})

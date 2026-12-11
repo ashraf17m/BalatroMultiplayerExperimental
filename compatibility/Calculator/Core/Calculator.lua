@@ -106,15 +106,9 @@ function CORE.current_hidden_information_result()
 end
 
 function CORE.is_coop_calculation_context()
-	if MP and type(MP.is_coop_blind) == "function" and MP.is_coop_blind() then return true end
-	if MP and type(MP.is_coop_gamemode) == "function" and MP.is_coop_gamemode() then return true end
-	if MP and type(MP.is_coop_lobby_type) == "function" and MP.is_coop_lobby_type() then return true end
-
-	if not (MP and MP.LOBBY) then return false end
-	local config = MP.LOBBY.config or {}
-	return config.gamemode == "gamemode_mp_coop"
-		or config.gamemode == "coop"
-		or (MP.LOBBY_TYPES and MP.LOBBY.lobby_type == MP.LOBBY_TYPES.COOP)
+	return (MP.is_coop_gamemode and MP.is_coop_gamemode())
+		or (MP.is_coop_lobby_type and MP.is_coop_lobby_type())
+		or false
 end
 
 local function get_calculation_timer_settings(is_current_pvp_blind)

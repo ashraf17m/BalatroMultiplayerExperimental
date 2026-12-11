@@ -22,22 +22,6 @@ local lobby_domain = MP.DOMAIN and MP.DOMAIN.LOBBY or {}
 -- (Consolidated from main_menu_dev_warning.lua)
 -- ============================================================================
 
-local function create_column(config, nodes)
-	config = config or {}
-	return { n = G.UIT.C, config = config, nodes = nodes or {} }
-end
-
-local function create_blank(width, height)
-	return {
-		n = G.UIT.C,
-		config = {
-			minw = width or 0,
-			minh = height or 0,
-		},
-		nodes = {},
-	}
-end
-
 local function get_client_version()
 	return MP.RUNTIME_POLICY and MP.RUNTIME_POLICY.client and tostring(MP.RUNTIME_POLICY.client.version or "")
 		or tostring(MP.version or "")
@@ -70,7 +54,7 @@ function main_menu.show_dev_build_warning()
 			no_back = true,
 			no_esc = true,
 			contents = {
-				create_column({ align = "cm", padding = 0.15 }, {
+				MP.UI.UTILS.create_column({ align = "cm", padding = 0.15 }, {
 					MP.UI.UTILS.create_row({ align = "cm", padding = 0.1 }, {
 						MP.UI.UTILS.create_text_node("MULTIPLAYER", {
 							scale = 0.8,
@@ -110,7 +94,7 @@ function main_menu.show_dev_build_warning()
 							scale = 0.5,
 							col = true,
 						}),
-						create_blank(0.25, 0.1),
+						MP.UI.create_spacer(0.25),
 						UIBox_button({
 							label = { "OK, I'll risk it" },
 							button = "exit_overlay_menu",
@@ -278,7 +262,6 @@ end
 MP.UI.MAIN_MENU_SELECTION = MP.UI.MAIN_MENU_SELECTION or {}
 
 local selection = MP.UI.MAIN_MENU_SELECTION
-local BALATRO = MP.PLATFORM and MP.PLATFORM.BALATRO or {}
 
 local function build_smallworld_toggle()
 	local toggle_state = {
@@ -384,7 +367,7 @@ function G.FUNCS.mp_open_modifiers_overlay(e)
 							n = G.UIT.R,
 							config = { align = "cm" },
 							nodes = {
-								selection.build_ruleset_continue_button(ruleset, 5, mode),
+								selection.build_ruleset_continue_button(ruleset, 5),
 							},
 						},
 					},
@@ -535,13 +518,7 @@ local MUTATOR_WALL = {
 	},
 }
 
-local SOON = {
-	cells = {
-		{ key = "pvp_reward_draft", label = "Reward Draft", desc = { "Win a PvP blind, draft 1 of 3", "rewards.", "(coming soon)" } },
-		{ key = "rubber_band", label = "Rubber Band", desc = { "Falling behind grants", "escalating buffs.", "(coming soon)" } },
-		{ key = "score_tax", label = "Score Tax", desc = { "Each hand you play raises", "your opponent's target.", "(coming soon)" } },
-	},
-}
+local SOON_LABELS = { "Reward Draft", "Rubber Band", "Score Tax" }
 
 G.FUNCS.mp_toggle_mutator = function(e)
 	local key = e.config.ref_table.key
@@ -732,11 +709,6 @@ function MP.UI.build_mutators_wall()
 		columns[#columns + 1] = mutator_column(category)
 	end
 
-	local soon_labels = {}
-	for _, cell in ipairs(SOON.cells) do
-		soon_labels[#soon_labels + 1] = cell.label
-	end
-
 	return {
 		n = G.UIT.R,
 		config = { align = "cm" },
@@ -761,7 +733,7 @@ function MP.UI.build_mutators_wall()
 				n = G.UIT.R,
 				config = { align = "cm", padding = 0.02 },
 				nodes = {
-					{ n = G.UIT.T, config = { text = "coming soon · " .. table.concat(soon_labels, " · "), scale = 0.3, colour = G.C.UI.TEXT_INACTIVE } },
+					{ n = G.UIT.T, config = { text = "coming soon · " .. table.concat(SOON_LABELS, " · "), scale = 0.3, colour = G.C.UI.TEXT_INACTIVE } },
 				},
 			},
 		},
@@ -856,14 +828,7 @@ local function get_real_time()
 end
 
 local function localize_or_default(key, fallback)
-	if type(localize) ~= "function" then
-		return fallback or tostring(key or "")
-	end
-	local text = localize(key)
-	if text == nil or text == "ERROR" then
-		return fallback or tostring(key or "")
-	end
-	return text
+	return MP.UI.UTILS.safe_localize(key, fallback or tostring(key or ""))
 end
 
 local function update_browse_lobby_name_toggle_label()
@@ -871,26 +836,15 @@ local function update_browse_lobby_name_toggle_label()
 end
 
 local function try_localize(key)
-	if type(localize) ~= "function" then
-		return nil
-	end
-	local text = localize(key)
-	if text == nil or text == "ERROR" then
-		return nil
-	end
-	return text
+	return MP.UI.UTILS.safe_localize(key, nil)
 end
 
 local function create_text_node(text, scale, colour)
-	return {
-		n = G.UIT.T,
-		config = {
-			text = tostring(text or ""),
-			scale = scale or 0.4,
-			colour = colour or G.C.UI.TEXT_LIGHT,
-			shadow = true,
-		},
-	}
+	return MP.UI.UTILS.create_text_node(tostring(text or ""), {
+		scale = scale or 0.4,
+		colour = colour or G.C.UI.TEXT_LIGHT,
+		shadow = true,
+	})
 end
 
 local function create_play_button(label_key, colour, button, minh)
@@ -1506,53 +1460,43 @@ function view_model.toggle_browse_lobby_names()
 	return view_model.hide_browse_lobby_names
 end
 
-local function build_lobby_browser_page_button(label, button)
-	return {
-		n = G.UIT.C,
-		config = {
-			align = "cm",
-			minw = 0.68,
-			minh = 0.58,
-			padding = 0.025,
-			r = 0.08,
-			colour = G.C.PURPLE,
-			line_emboss = 0.3,
-			shadow = true,
-			hover = true,
-			button = button,
-		},
-		nodes = {
-			create_text_node(label, 0.45, G.C.UI.TEXT_LIGHT),
-		},
-	}
-end
-
 local function build_lobby_browser_page_switcher(current_page, total_pages)
-	return {
-		n = G.UIT.R,
-		config = { align = "cm", padding = 0.1, minw = 12.3 },
-		nodes = {
-			build_lobby_browser_page_button("<", "browse_lobbies_prev_page"),
-			create_lobby_row_spacer(0.08),
-			{
+	return MP.UI.UTILS.create_pager({
+		page = current_page,
+		page_count = total_pages,
+		show_single_page = true,
+		prev_button = "browse_lobbies_prev_page",
+		next_button = "browse_lobbies_next_page",
+		padding = 0.1,
+		row_minw = 12.3,
+		label_minw = 1.35,
+		label_minh = 0.58,
+		label_padding = 0.025,
+		tray_r = 0.08,
+		tray_colour = LOBBY_ROW_TRAY_COLOUR,
+		tray_emboss = 0.25,
+		text_scale = 0.45,
+		button_builder = function(btn)
+			return {
 				n = G.UIT.C,
 				config = {
 					align = "cm",
-					minw = 1.35,
+					minw = 0.68,
 					minh = 0.58,
 					padding = 0.025,
 					r = 0.08,
-					colour = LOBBY_ROW_TRAY_COLOUR,
-					line_emboss = 0.25,
+					colour = G.C.PURPLE,
+					line_emboss = 0.3,
+					shadow = true,
+					hover = true,
+					button = btn.button,
 				},
 				nodes = {
-					create_text_node(tostring(current_page) .. "/" .. tostring(total_pages), 0.45, G.C.UI.TEXT_LIGHT),
+					create_text_node(btn.label[1], 0.45, G.C.UI.TEXT_LIGHT),
 				},
-			},
-			create_lobby_row_spacer(0.08),
-			build_lobby_browser_page_button(">", "browse_lobbies_next_page"),
-		},
-	}
+			}
+		end,
+	})
 end
 
 local function build_lobby_browser_empty_row_slot()
@@ -2113,52 +2057,8 @@ function view_model.create_join_lobby_overlay()
 	})
 end
 
-function view_model.create_weekly_interrupt_overlay()
-	return create_UIBox_generic_options({
-		back_func = "create_group_lobby",
-		contents = {
-			{
-				n = G.UIT.R,
-				config = {
-					align = "cm",
-					padding = 0.1,
-				},
-				nodes = {
-					{
-						n = G.UIT.T,
-						config = {
-							text = "A new weekly ruleset is available!",
-							colour = G.C.UI.TEXT_LIGHT,
-							scale = 0.45,
-						},
-					},
-				},
-			},
-			{
-				n = G.UIT.R,
-				config = {
-					align = "cm",
-					padding = 0.2,
-				},
-				nodes = {
-					{
-						n = G.UIT.T,
-						config = {
-							text = localize("k_currently_colon") .. localize("k_weekly_" .. MP.LOBBY.setup.fetched_weekly),
-							colour = darken(G.C.UI.TEXT_LIGHT, 0.2),
-							scale = 0.35,
-						},
-					},
-				},
-			},
-			create_play_button("k_sync_locally", G.C.DARK_EDITION, "set_weekly"),
-		},
-	})
-end
-
 G.UIDEF.override_main_menu_play_button = view_model.create_play_options_overlay
 G.UIDEF.create_UIBox_join_lobby_button = view_model.create_join_lobby_overlay
-G.UIDEF.weekly_interrupt = view_model.create_weekly_interrupt_overlay
 
 -- ============================================================================
 -- SECTION 6: MAIN MENU PLAY CONTROLLER & ACTIONS
@@ -2231,22 +2131,21 @@ local function normalize_join_lobby_code(code)
 end
 
 local function request_lobby_browser_list(clear_lobbies)
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
 	if lobby_domain.set_browser_pending then
 		lobby_domain.set_browser_pending(true)
 	end
 	if clear_lobbies and lobby_domain.set_browser_lobbies then
 		lobby_domain.set_browser_lobbies({})
 	end
-	if clear_lobbies and main_menu_play_ui.set_browse_lobbies_page then
-		main_menu_play_ui.set_browse_lobbies_page(1)
+	if clear_lobbies and view_model.set_browse_lobbies_page then
+		view_model.set_browse_lobbies_page(1)
 	end
 
 	if
-		not (main_menu_play_ui.refresh_browse_lobbies_overlay and main_menu_play_ui.refresh_browse_lobbies_overlay())
-		and main_menu_play_ui.open_browse_lobbies_overlay
+		not (view_model.refresh_browse_lobbies_overlay and view_model.refresh_browse_lobbies_overlay())
+		and view_model.open_browse_lobbies_overlay
 	then
-		main_menu_play_ui.open_browse_lobbies_overlay()
+		view_model.open_browse_lobbies_overlay()
 	end
 
 	if MP.ACTIONS and MP.ACTIONS.request_lobby_list then
@@ -2278,9 +2177,8 @@ local function respond_lobby_join_request(e, accepted, blocked)
 	if lobby_domain.remove_join_request then
 		lobby_domain.remove_join_request(request_id)
 	end
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
-	local closed_notification = main_menu_play_ui.close_join_request_notification
-		and main_menu_play_ui.close_join_request_notification(request_id)
+	local closed_notification = view_model.close_join_request_notification
+		and view_model.close_join_request_notification(request_id)
 	if BALATRO.exit_overlay_menu and not closed_notification and G.OVERLAY_MENU and G.OVERLAY_MENU.is_mp_join_request then
 		BALATRO.exit_overlay_menu()
 	end
@@ -2303,9 +2201,8 @@ local function cancel_pending_lobby_join_request(request_id)
 	if MP.UI and MP.UI.refresh_main_menu_multiplayer_buttons then
 		MP.UI.refresh_main_menu_multiplayer_buttons()
 	end
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
-	if main_menu_play_ui.refresh_browse_lobbies_overlay then
-		main_menu_play_ui.refresh_browse_lobbies_overlay()
+	if view_model.refresh_browse_lobbies_overlay then
+		view_model.refresh_browse_lobbies_overlay()
 	end
 end
 
@@ -2418,13 +2315,12 @@ BALATRO.set_ui_function("select_gamemode", function()
 end)
 
 BALATRO.set_ui_function("join_lobby", function()
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
-	if main_menu_play_ui.set_inline_join_lobby_input_active then
-		main_menu_play_ui.set_inline_join_lobby_input_active(true)
+	if view_model.set_inline_join_lobby_input_active then
+		view_model.set_inline_join_lobby_input_active(true)
 	end
 	store_join_lobby_code("")
 	refresh_main_menu_multiplayer_buttons(
-		main_menu_play_ui.get_inline_join_lobby_input_id and main_menu_play_ui.get_inline_join_lobby_input_id()
+		view_model.get_inline_join_lobby_input_id and view_model.get_inline_join_lobby_input_id()
 	)
 end)
 
@@ -2434,9 +2330,8 @@ BALATRO.set_ui_function("submit_inline_join_lobby", function()
 		return
 	end
 
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
-	if main_menu_play_ui.set_inline_join_lobby_input_active then
-		main_menu_play_ui.set_inline_join_lobby_input_active(false)
+	if view_model.set_inline_join_lobby_input_active then
+		view_model.set_inline_join_lobby_input_active(false)
 	end
 	store_join_lobby_code(lobby_code)
 	refresh_main_menu_multiplayer_buttons()
@@ -2452,23 +2347,20 @@ BALATRO.set_ui_function("refresh_lobbies", function()
 end)
 
 BALATRO.set_ui_function("browse_lobbies_prev_page", function()
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
-	if main_menu_play_ui.step_browse_lobbies_page then
-		main_menu_play_ui.step_browse_lobbies_page(-1)
+	if view_model.step_browse_lobbies_page then
+		view_model.step_browse_lobbies_page(-1)
 	end
 end)
 
 BALATRO.set_ui_function("browse_lobbies_next_page", function()
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
-	if main_menu_play_ui.step_browse_lobbies_page then
-		main_menu_play_ui.step_browse_lobbies_page(1)
+	if view_model.step_browse_lobbies_page then
+		view_model.step_browse_lobbies_page(1)
 	end
 end)
 
 BALATRO.set_ui_function("toggle_browse_lobby_names", function()
-	local main_menu_play_ui = MP.UI and MP.UI.MAIN_MENU_PLAY or {}
-	if main_menu_play_ui.toggle_browse_lobby_names then
-		main_menu_play_ui.toggle_browse_lobby_names()
+	if view_model.toggle_browse_lobby_names then
+		view_model.toggle_browse_lobby_names()
 	end
 end)
 
@@ -2496,24 +2388,6 @@ end)
 
 BALATRO.set_ui_function("cancel_lobby_join_request", function(e)
 	cancel_pending_lobby_join_request(get_config_request_id(e))
-end)
-
-BALATRO.set_ui_function("weekly_interrupt", function()
-	if (not MP.LOBBY.config.weekly) or (MP.LOBBY.config.weekly ~= MP.LOBBY.setup.fetched_weekly) then
-		BALATRO.set_paused(true)
-
-		BALATRO.open_overlay_menu({
-			definition = G.UIDEF.weekly_interrupt(not not MP.LOBBY.config.weekly),
-		})
-		return true
-	end
-	return false
-end)
-
-BALATRO.set_ui_function("set_weekly", function()
-	MP.PLATFORM.SMODS.set_config_value("weekly", MP.LOBBY.setup.fetched_weekly, MP)
-	MP.save_current_config()
-	MP.PLATFORM.SMODS.restart_game()
 end)
 
 BALATRO.set_ui_function("join_from_clipboard", function()
@@ -2658,10 +2532,8 @@ local function add_multiplayer_main_menu_row(options)
 		return
 	end
 
-	local main_menu_play = MP.UI and MP.UI.MAIN_MENU_PLAY or nil
-	local row = main_menu_play
-		and main_menu_play.create_main_menu_button_row
-		and main_menu_play.create_main_menu_button_row()
+	local row = view_model.create_main_menu_button_row
+		and view_model.create_main_menu_button_row()
 	if row then
 		G.MP_MAIN_MENU_BUTTONS_UI = UIBox({
 			definition = {
@@ -2712,12 +2584,11 @@ function set_main_menu_UI()
 end
 
 local function cancel_inline_join_lobby_input()
-	local main_menu_play = MP.UI and MP.UI.MAIN_MENU_PLAY or nil
-	if not (main_menu_play and main_menu_play.cancel_inline_join_lobby_input) then
+	if not view_model.cancel_inline_join_lobby_input then
 		return false
 	end
 
-	local cancelled = main_menu_play.cancel_inline_join_lobby_input()
+	local cancelled = view_model.cancel_inline_join_lobby_input()
 	if cancelled then
 		add_multiplayer_main_menu_row()
 	end

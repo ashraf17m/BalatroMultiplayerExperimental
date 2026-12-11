@@ -74,16 +74,6 @@ return {
 					"{C:inactive}prochaine actualisation : {C:mult}+#3#{C:inactive} Multi)",
 				},
 			},
-			j_mp_magnet = {
-				name = "Aimant",
-				text = {
-					"Après {C:attention}#1#{} manches,",
-					"vendez cette carte pour {C:attention}Copier{}",
-					"le {C:attention}Joker{} à la plus haute ",
-					"valeur de vente de votre {X:purple,C:white}Némésis{}",
-					"{C:inactive}(Actuellement {C:attention}#2#{C:inactive}/#3# manches)",
-				},
-			},
 			j_mp_pizza = {
 				name = "Pizza",
 				text = {
@@ -268,8 +258,6 @@ return {
 			k_standard_description = "Les règles classiques, les cartes Multijoueur sont incluses ainsi que les ajustements du jeu de base pour le multijoueur.",
 			k_vanilla = "Vanilla",
 			k_vanilla_description = "Les règles du jeu de base, pas de cartes multijoueur, pas de changement du contenu de base.",
-			k_weekly = "Hebdo",
-			k_weekly_description = "Des règles spéciales qui changent toutes les semaines/deux semaines. Essayez par vous-même! Actuellement: ",
 			k_tournament = "Tournoi",
 			k_tournament_description = "Règles de tournoi, similaire aux règles standard mais sans les options de lobby.",
 			k_badlatro = "Badlatro",

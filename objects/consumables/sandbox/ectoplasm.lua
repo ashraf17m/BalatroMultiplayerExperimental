@@ -33,9 +33,17 @@ SMODS.Consumable({
 				end
 
 				-- positive effect: negative joker
-				if #editionless_jokers > 0 then
-					local eligible_card = pseudorandom_element(editionless_jokers, "ectoplasm")
-					eligible_card:set_edition({ negative = true })
+				local remaining_editionless = {}
+				for _, candidate in ipairs(editionless_jokers) do
+					if candidate and not candidate.REMOVED and not candidate.edition then
+						remaining_editionless[#remaining_editionless + 1] = candidate
+					end
+				end
+				if #remaining_editionless > 0 then
+					local eligible_card = pseudorandom_element(remaining_editionless, "ectoplasm")
+					if eligible_card and not eligible_card.REMOVED then
+						eligible_card:set_edition({ negative = true })
+					end
 				end
 
 				card:juice_up(0.3, 0.5)

@@ -94,9 +94,7 @@ function TEAMS_DOMAIN.resolve_lobby_blinds_for_ante(ante)
 		round_resets.pvp_blind_choices = resolved_pvp_blind_choices
 	end
 
-	local ok, small_choice, big_choice, boss_choice = pcall(function()
-		return gamemode:get_blinds_by_ante(ante)
-	end)
+	local ok, small_choice, big_choice, boss_choice = pcall(gamemode.get_blinds_by_ante, gamemode, ante)
 
 	if round_resets then
 		round_resets.pvp_blind_choices = previous_pvp_blind_choices
@@ -111,6 +109,49 @@ function TEAMS_DOMAIN.resolve_lobby_blinds_for_ante(ante)
 	end
 
 	return small_choice, big_choice, boss_choice, resolved_pvp_blind_choices
+end
+
+local cached_ante_pvp_choices = nil
+
+local function get_cached_ante_pvp_choices(round_resets)
+	local ante = round_resets and round_resets.ante or nil
+	if not ante then
+		return nil
+	end
+
+	local cfg = MP.LOBBY and MP.LOBBY.config or nil
+	local gamemode = cfg and cfg.gamemode or nil
+	local pvp_start = cfg and cfg.pvp_start_round or nil
+	local normal_bosses = cfg and not not cfg.normal_bosses or false
+	local showdown_start = cfg and cfg.showdown_starting_antes or nil
+
+	local c = cached_ante_pvp_choices
+	if c
+		and c.round_resets == round_resets
+		and c.ante == ante
+		and c.gamemode == gamemode
+		and c.pvp_start == pvp_start
+		and c.normal_bosses == normal_bosses
+		and c.showdown_start == showdown_start
+	then
+		return c.choices
+	end
+
+	local _, _, _, resolved = TEAMS_DOMAIN.resolve_lobby_blinds_for_ante(ante)
+	if type(resolved) ~= "table" then
+		return nil
+	end
+
+	cached_ante_pvp_choices = {
+		round_resets = round_resets,
+		ante = ante,
+		gamemode = gamemode,
+		pvp_start = pvp_start,
+		normal_bosses = normal_bosses,
+		showdown_start = showdown_start,
+		choices = resolved,
+	}
+	return resolved
 end
 
 function TEAMS_DOMAIN.is_cooperative_blind()
@@ -137,13 +178,9 @@ function TEAMS_DOMAIN.is_cooperative_blind()
 		return not blind_choices[row]
 	end
 
-	if round_resets and round_resets.ante then
-		local _, _, _, resolved_pvp_blind_choices = TEAMS_DOMAIN.resolve_lobby_blinds_for_ante(
-			round_resets.ante
-		)
-		if type(resolved_pvp_blind_choices) == "table" and resolved_pvp_blind_choices[row] ~= nil then
-			return not resolved_pvp_blind_choices[row]
-		end
+	local resolved_pvp_blind_choices = get_cached_ante_pvp_choices(round_resets)
+	if resolved_pvp_blind_choices and resolved_pvp_blind_choices[row] ~= nil then
+		return not resolved_pvp_blind_choices[row]
 	end
 
 	return false

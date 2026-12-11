@@ -158,11 +158,17 @@ function MP.FEATURE_WIRE.build_spectator_action_stream_payload(action_data, step
 	})
 end
 
+local VALID_CHECKPOINT_POSITIONS = {
+	initial = "initial",
+	before_action = "before_action",
+	after_action = "after_action",
+}
+
 function MP.FEATURE_WIRE.build_match_replay_checkpoint_payload(snapshot_data, step_index, position)
 	return build_feature_event("matchReplayCheckpoint", {
 		snapshotData = tostring(snapshot_data or ""),
 		stepIndex = normalize_non_negative_integer(step_index) or 0,
-		position = position == "initial" and "initial" or "before_action",
+		position = VALID_CHECKPOINT_POSITIONS[position] or "before_action",
 	})
 end
 

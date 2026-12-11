@@ -24,9 +24,24 @@ times = 1
 [[patches]]
 [patches.pattern]
 target = "functions/button_callbacks.lua"
-pattern = "if G.blind_select then "
+pattern = '''if G.blind_select then 
+                    G.blind_select.alignment.offset.y = G.blind_select.alignment.offset.py'''
 position = "at"
-payload = "if G.blind_select and G.blind_prompt_box then "
+payload = '''if G.blind_select and G.blind_prompt_box then 
+                    G.blind_select.alignment.offset.y = G.blind_select.alignment.offset.py'''
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.pattern]
+target = "functions/button_callbacks.lua"
+pattern = '''stop_use()
+    if G.blind_select then 
+        G.GAME.facing_blind = true'''
+position = "at"
+payload = '''stop_use()
+    if G.blind_select and G.blind_prompt_box then 
+        G.GAME.facing_blind = true'''
 match_indent = true
 times = 1
 
@@ -42,9 +57,13 @@ times = 1
 [[patches]]
 [patches.pattern]
 target = "functions/button_callbacks.lua"
-pattern = "G.blind_select.alignment.offset.y = 40"
+pattern = '''G.blind_select.alignment.offset.y = 40
+            G.blind_select.alignment.offset.x = 0'''
 position = "at"
-payload = "if G.blind_select then G.blind_select.alignment.offset.y = 40 end"
+payload = '''if G.blind_select then
+              G.blind_select.alignment.offset.y = 40
+              G.blind_select.alignment.offset.x = 0
+            end'''
 match_indent = true
 times = 1
 
